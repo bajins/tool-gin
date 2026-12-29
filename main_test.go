@@ -349,6 +349,25 @@ func TestNginxFormatPage(t *testing.T) {
 	assertHTMLPage(t, w)
 }
 
+func TestGetSvpReturnsWithoutWritingWhenClientCanceled(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	old := svpGetAll
+	svpGetAll = func(ctx context.Context) (string, error) { return "", ctx.Err() }
+	t.Cleanup(func() { svpGetAll = old })
+	r := newRouter()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/svp", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code == http.StatusInternalServerError {
+		t.Fatalf("canceled client must not receive 500: body=%q", w.Body.String())
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("unexpected body: %q", w.Body.String())
+	}
+}
+
 func TestNginxFormatPost(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := newRouter()

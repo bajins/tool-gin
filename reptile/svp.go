@@ -41,8 +41,6 @@ var (
 )
 
 var (
-	// ErrRefreshing 表示首次刷新尚未完成且没有可用缓存
-	ErrRefreshing = errors.New("svp 正在刷新中")
 	// ErrNoContent 表示所有来源都没有可用内容
 	ErrNoContent = errors.New("没有获取到内容")
 )
@@ -89,11 +87,12 @@ type Aggregator struct {
 	ttl     time.Duration
 	sources []Source
 
-	mu         sync.Mutex
-	cache      string
-	cachedAt   time.Time
-	refreshing bool
-	results    map[string]string
+	mu          sync.Mutex
+	cache       string
+	cachedAt    time.Time
+	refreshing  bool
+	refreshDone chan struct{}
+	results     map[string]string
 }
 
 // NewAggregator 创建聚合器实例。
@@ -110,8 +109,8 @@ func NewAggregator(ttl time.Duration, sources ...Source) *Aggregator {
 // Get 返回聚合后经 base64 编码的内容。
 //
 // 缓存有效时直接返回；缓存过期但仍有旧值时立即返回旧值并后台刷新；
-// 刷新进行中且没有缓存时返回 ErrRefreshing；冷启动时等待本次刷新完成。
-// 刷新使用独立的后台 ctx 与总超时，请求 ctx 仅取消冷启动等待，不中断共享刷新。
+// 刷新进行中且没有缓存时等待同一次刷新完成。刷新使用独立的后台 ctx 与总超时，
+// 请求 ctx 仅取消等待，不中断共享刷新。
 func (a *Aggregator) Get(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	if a.cache != "" && time.Since(a.cachedAt) < a.ttl {
@@ -121,17 +120,19 @@ func (a *Aggregator) Get(ctx context.Context) (string, error) {
 	}
 	if a.refreshing {
 		cached := a.cache
+		done := a.refreshDone
 		a.mu.Unlock()
 		if cached != "" {
 			return cached, nil
 		}
-		return "", ErrRefreshing
+		return a.waitRefresh(ctx, done)
 	}
 	a.refreshing = true
+	done := make(chan struct{})
+	a.refreshDone = done
 	stale := a.cache
 	a.mu.Unlock()
 
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		a.refresh()
@@ -141,7 +142,12 @@ func (a *Aggregator) Get(ctx context.Context) (string, error) {
 	if stale != "" {
 		return stale, nil
 	}
-	// 冷启动：等待刷新完成，请求取消只影响等待
+	return a.waitRefresh(ctx, done)
+}
+
+// waitRefresh 等待共享刷新完成并读取结果；ctx 取消时仅结束等待。
+// ctx 为调用方请求上下文，done 为本次刷新完成信号。
+func (a *Aggregator) waitRefresh(ctx context.Context, done <-chan struct{}) (string, error) {
 	select {
 	case <-done:
 	case <-ctx.Done():

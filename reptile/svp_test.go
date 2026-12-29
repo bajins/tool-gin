@@ -85,6 +85,59 @@ func TestAggregatorReturnsErrNoContent(t *testing.T) {
 func TestAggregatorSingleFlight(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	var calls atomic.Int32
+	a := NewAggregator(time.Minute,
+		Source{Name: "a", Fetch: func(context.Context) (string, error) {
+			calls.Add(1)
+			close(entered)
+			<-release
+			return "x", nil
+		}},
+	)
+	first := make(chan string, 1)
+	firstErr := make(chan error, 1)
+	go func() {
+		got, err := a.Get(context.Background())
+		first <- got
+		firstErr <- err
+	}()
+	<-entered
+	second := make(chan string, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		got, err := a.Get(context.Background())
+		second <- got
+		secondErr <- err
+	}()
+	select {
+	case err := <-secondErr:
+		t.Fatalf("second Get returned before refresh finished: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	for i, ch := range []chan string{first, second} {
+		got := <-ch
+		var err error
+		if i == 0 {
+			err = <-firstErr
+		} else {
+			err = <-secondErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decode(t, got) != "x" {
+			t.Fatalf("get[%d] = %q", i, decode(t, got))
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestAggregatorWaitingCallerHonorsContext(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
 	a := NewAggregator(time.Minute,
 		Source{Name: "a", Fetch: func(context.Context) (string, error) {
 			close(entered)
@@ -98,8 +151,10 @@ func TestAggregatorSingleFlight(t *testing.T) {
 		close(done)
 	}()
 	<-entered
-	if _, err := a.Get(context.Background()); !errors.Is(err, ErrRefreshing) {
-		t.Fatalf("err = %v, want ErrRefreshing", err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := a.Get(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
 	}
 	close(release)
 	<-done
@@ -253,20 +308,13 @@ func TestAggregatorRefreshSurvivesRequestCancel(t *testing.T) {
 	}
 	close(release)
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		got, err := a.Get(context.Background())
-		if errors.Is(err, ErrRefreshing) {
-			time.Sleep(5 * time.Millisecond)
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if decode(t, got) == "x" {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	got, err := a.Get(waitCtx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("请求取消后共享刷新未继续完成")
+	if decode(t, got) != "x" {
+		t.Fatalf("got %q, want x", decode(t, got))
+	}
 }

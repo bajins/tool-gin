@@ -210,10 +210,17 @@ func GetNavicatDownloadUrl(c *gin.Context) {
 	respondOK(c, "获取下载地址成功", map[string]string{"url": link})
 }
 
+// svpGetAll 查询聚合后的 SVP 内容，测试中可替换为离线桩函数。
+var svpGetAll = reptile.GetSvpAll
+
 // GetSvp 获取聚合后的 SVP 内容。
 func GetSvp(c *gin.Context) {
-	out, err := reptile.GetSvpAll(c.Request.Context())
+	out, err := svpGetAll(c.Request.Context())
 	if err != nil {
+		// 客户端已断开时无需再写响应，避免产生无意义的写入错误
+		if c.Request.Context().Err() != nil {
+			return
+		}
 		c.String(http.StatusInternalServerError, err.Error())
 		return
 	}
