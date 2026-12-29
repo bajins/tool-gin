@@ -7,7 +7,7 @@ Go 1.27 + Gin 的单二进制工具站，静态资源通过 `//go:embed static` 
 - `keygen/`：纯算法包（NetSarang、MobaXterm、Registry Workshop 激活码），不依赖 Gin，返回 `(值, error)`。
 - `nginxfmt/`：NGINX 配置格式化纯函数；`testdata/` 存放输入与黄金期望。
 - `reptile/`：外部抓取与服务（SVP 聚合器、NetSarang 下载服务、ChromeDP 辅助）；来源/客户端可注入，便于离线测试。
-- `mailtm/`：临时邮箱客户端，轮询使用 ticker，客户端可注入 base URL。
+- `tempmail/`：temp-mail.io 临时邮箱客户端，轮询使用 ticker，客户端可注入 base URL。
 - `utils/`：仅保留实际被引用的基础函数（HTTP、字符串、时间）；不要堆放通用工具。
 - `static/`：前端页面、脚本与样式；根目录 `main.go`、`app.go`、`controller.go`、`result.go` 负责启动、路由、handler 与统一响应。
 

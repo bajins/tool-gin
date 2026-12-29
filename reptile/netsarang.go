@@ -1,7 +1,7 @@
 package reptile
 
 /**
- * netsarang.go 负责通过 mail.tm 临时邮箱获取 NetSarang 产品的下载地址：
+ * netsarang.go 负责通过临时邮箱获取 NetSarang 产品的下载地址：
  * 提交试用申请表单后等待邮件，从邮件正文解析令牌并换取最终下载链接，
  * 结果按天缓存在内存中，并提供每日自动刷新任务。
  */
@@ -17,29 +17,35 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"tool-gin/mailtm"
+	"tool-gin/tempmail"
 	"tool-gin/utils"
 
 	"github.com/PuerkitoBio/goquery"
 )
 
 const (
-	// netsarangDomain 是 NetSarang 表单页与发信接口使用的域名。
-	netsarangDomain = "xshell.com"
 	// netsarangWaitTimeout 是单次等待下载邮件的超时时间。
 	netsarangWaitTimeout = 30 * time.Second
 	// netsarangRefreshInterval 是每日刷新任务的间隔。
 	netsarangRefreshInterval = 24 * time.Hour
+	// netsarangFormType 是下载页中试用申请表单的标识。
+	netsarangFormType = "downloads.eval-request"
+)
+
+// 站点与下载接口的基础地址，测试中可替换为本地服务地址。
+var (
+	netsarangSiteBaseURL        = "https://www.xshell.com"
+	netsarangDownloadAPIBaseURL = "https://api.netsarangapi.com"
 )
 
 // netsarangProducts 是需要每日刷新的产品列表。
 var netsarangProducts = []string{"xshell", "xftp", "xlpd", "xshellplus", "xmanager", "powersuite"}
 
-// netsarangTokenRegex 匹配 NetSarang 邮件正文中的下载令牌链接。
-var netsarangTokenRegex = regexp.MustCompile(`https://www\..*\.com/(.*)/downloading/\?token=(.*)`)
+// netsarangTokenRegex 匹配 NetSarang 邮件正文中的令牌链接，捕获 token 参数原文。
+var netsarangTokenRegex = regexp.MustCompile(`https://www\.xshell\.com/[a-z]+/downloading/\?token=([^\s"'<>]+)`)
 
 // defaultNetsarang 是包级默认实例，供接口处理器与每日任务使用。
-var defaultNetsarang = NewNetsarangService(mailtm.NewClient(mailtm.DefaultBaseURL))
+var defaultNetsarang = NewNetsarangService(tempmail.NewClient(tempmail.DefaultBaseURL))
 
 // ErrUnsupportedProduct 表示请求的产品不在 NetSarang 支持列表中。
 var ErrUnsupportedProduct = errors.New("不支持的产品")
@@ -50,20 +56,20 @@ type NetsarangInfo struct {
 	Url  string
 }
 
-// NetsarangService 管理 mail.tm 账号与各产品下载地址的按天缓存。
+// NetsarangService 管理临时邮箱账号与各产品下载地址的按天缓存。
 type NetsarangService struct {
 	mu         sync.Mutex
 	cache      map[string]NetsarangInfo
 	accountMu  sync.Mutex
-	account    *mailtm.Account
-	client     *mailtm.Client
-	newAccount func(context.Context) (*mailtm.Account, error)
+	account    *tempmail.Account
+	client     *tempmail.Client
+	newAccount func(context.Context) (*tempmail.Account, error)
 	now        func() time.Time
 }
 
-// NewNetsarangService 使用指定 mail.tm 客户端创建服务实例。
-// client 为 mail.tm 客户端；为 nil 时不提供默认建号函数（测试可整体替换 newAccount）。
-func NewNetsarangService(client *mailtm.Client) *NetsarangService {
+// NewNetsarangService 使用指定临时邮箱客户端创建服务实例。
+// client 为临时邮箱客户端；为 nil 时不提供默认建号函数（测试可整体替换 newAccount）。
+func NewNetsarangService(client *tempmail.Client) *NetsarangService {
 	s := &NetsarangService{
 		cache:  make(map[string]NetsarangInfo),
 		client: client,
@@ -121,9 +127,8 @@ func (s *NetsarangService) GetInfo(ctx context.Context, product string) (string,
 		return url, nil
 	}
 	var downloadURL string
-	err := s.withAccount(ctx, func(account *mailtm.Account) error {
-		actionURL, err := netsarangSendMail(account.Address(), productName)
-		if err != nil {
+	err := s.withAccount(ctx, func(account *tempmail.Account) error {
+		if err := netsarangSendMail(account.Address(), productName); err != nil {
 			return err
 		}
 		waitCtx, cancel := context.WithTimeout(ctx, netsarangWaitTimeout)
@@ -132,7 +137,7 @@ func (s *NetsarangService) GetInfo(ctx context.Context, product string) (string,
 		if err != nil {
 			return err
 		}
-		downloadURL, err = resolveNetsarangDownloadURL(message.Text, actionURL)
+		downloadURL, err = resolveNetsarangDownloadURL(message.Text)
 		return err
 	})
 	if err != nil {
@@ -144,13 +149,13 @@ func (s *NetsarangService) GetInfo(ctx context.Context, product string) (string,
 
 // withAccount 确保存在可用账号后执行 fn；若返回账号失效错误，则丢弃账号、重建并重试一次。
 // ctx 控制建号流程，fn 为使用账号执行的业务逻辑。
-func (s *NetsarangService) withAccount(ctx context.Context, fn func(*mailtm.Account) error) error {
+func (s *NetsarangService) withAccount(ctx context.Context, fn func(*tempmail.Account) error) error {
 	account, err := s.ensureAccount(ctx)
 	if err != nil {
 		return err
 	}
 	err = fn(account)
-	if err == nil || !mailtm.IsAccountInvalid(err) {
+	if err == nil || !tempmail.IsAccountInvalid(err) {
 		return err
 	}
 	s.dropAccount(account)
@@ -163,14 +168,14 @@ func (s *NetsarangService) withAccount(ctx context.Context, fn func(*mailtm.Acco
 
 // ensureAccount 返回当前账号，不存在时通过 newAccount 创建。
 // ctx 控制创建账号的生命周期。
-func (s *NetsarangService) ensureAccount(ctx context.Context) (*mailtm.Account, error) {
+func (s *NetsarangService) ensureAccount(ctx context.Context) (*tempmail.Account, error) {
 	s.accountMu.Lock()
 	defer s.accountMu.Unlock()
 	if s.account != nil {
 		return s.account, nil
 	}
 	if s.newAccount == nil {
-		return nil, errors.New("未配置 mail.tm 客户端")
+		return nil, errors.New("未配置临时邮箱客户端")
 	}
 	account, err := s.newAccount(ctx)
 	if err != nil {
@@ -182,7 +187,7 @@ func (s *NetsarangService) ensureAccount(ctx context.Context) (*mailtm.Account, 
 
 // dropAccount 仅当当前账号仍为 stale 时才清空，避免误删其他 goroutine 新建的账号。
 // stale 为被判定失效的账号。
-func (s *NetsarangService) dropAccount(stale *mailtm.Account) {
+func (s *NetsarangService) dropAccount(stale *tempmail.Account) {
 	s.accountMu.Lock()
 	if s.account == stale {
 		s.account = nil
@@ -239,79 +244,91 @@ func (s *NetsarangService) refreshAll(ctx context.Context) {
 	}
 }
 
-// netsarangSendMail 访问产品下载页并提交试用申请表单，返回后续查询下载地址的动作地址。
+// netsarangSendMail 访问产品下载页并提交试用申请表单。
 // address 为接收邮件的临时邮箱地址，productName 为页面产品名。
-func netsarangSendMail(address, productName string) (string, error) {
-	body, err := utils.HttpReadBody(http.MethodGet, "https://www."+netsarangDomain+"/zh/"+productName,
+func netsarangSendMail(address, productName string) error {
+	body, err := utils.HttpReadBody(http.MethodGet, netsarangSiteBaseURL+"/zh/"+productName,
 		utils.ContentTypeMFD, nil, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return err
 	}
-	// 页面可能有多个表单，业务表单是带 novalidate 的最后一个
-	form := doc.Find(`form[novalidate="novalidate"]`).Last()
+	form := doc.Find(`form[data-form-type="` + netsarangFormType + `"]`).First()
 	if form.Length() < 1 {
-		return "", errors.New("没有找到提交表单")
+		return errors.New("没有找到提交表单")
 	}
-	inputs := form.Find(`input`)
-	if inputs.Length() < 1 {
-		return "", errors.New("没有找到请求数据")
+	actionURL, ok := form.Attr("action")
+	if !ok || strings.TrimSpace(actionURL) == "" {
+		return errors.New("没有找到请求地址")
 	}
-	action, ok := form.Find(`input[name="action"]`).Attr("value")
-	if !ok {
-		return "", errors.New("没有找到请求地址")
-	}
-	data := make(map[string]string, inputs.Length()+3)
-	inputs.Each(func(_ int, selection *goquery.Selection) {
-		// 提交按钮与 action 字段不随表单提交
-		if typed, _ := selection.Attr("type"); typed == "submit" {
+	data := make(map[string]string)
+	form.Find(`input`).Each(func(_ int, selection *goquery.Selection) {
+		typed, _ := selection.Attr("type")
+		if typed == "submit" {
 			return
 		}
+		// 未勾选的复选框不随表单提交
+		if typed == "checkbox" {
+			if _, checked := selection.Attr("checked"); !checked {
+				return
+			}
+		}
 		name, hasName := selection.Attr("name")
-		if !hasName || name == "action" {
+		if !hasName {
 			return
 		}
 		if value, hasValue := selection.Attr("value"); hasValue {
 			data[name] = value
 		}
 	})
-	data["user_name"] = address
+	formType, _ := form.Attr("data-form-type")
+	data["formType"] = formType
+	data["name"] = netsarangApplicantName(address)
 	data["email"] = address
-	data["productName"] = productName
-	actionURL := "https://update." + netsarangDomain + action
-	result, err := utils.HttpReadBodyJsonMap(http.MethodPost, actionURL, utils.ContentTypeMFD, data, nil)
+	if _, hasCompany := data["company"]; !hasCompany {
+		data["company"] = ""
+	}
+	result, err := utils.HttpReadBodyJsonMap(http.MethodPost, actionURL, utils.ContentTypeAXWFU, data, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	okResult, ok := result["result"].(bool)
 	if !ok || !okResult {
-		return "", errors.New("邮箱发送失败！")
+		return errors.New("邮箱发送失败！")
 	}
 	counter, ok := result["errorCounter"].(float64)
 	if !ok || counter != 0 {
-		return "", errors.New("邮箱发送失败！")
+		return errors.New("邮箱发送失败！")
 	}
-	return actionURL, nil
+	return nil
+}
+
+// netsarangApplicantName 从邮箱地址提取申请人名称，取本地部分用于表单 name 字段。
+// address 为临时邮箱地址。
+func netsarangApplicantName(address string) string {
+	if at := strings.IndexByte(address, '@'); at > 0 {
+		return address[:at]
+	}
+	return "user"
 }
 
 // resolveNetsarangDownloadURL 从邮件正文中解析令牌链接并换取最终下载地址。
-// text 为邮件正文，actionURL 为提交表单时返回的动作地址。
-func resolveNetsarangDownloadURL(text, actionURL string) (string, error) {
-	matches := netsarangTokenRegex.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
+// text 为邮件正文。
+func resolveNetsarangDownloadURL(text string) (string, error) {
+	match := netsarangTokenRegex.FindStringSubmatch(text)
+	if len(match) < 2 {
 		return "", errors.New("获取token链接为空")
 	}
-	params := map[string]string{
-		"md":       "checkDownload",
-		"token":    matches[0][2],
-		"language": netsarangLanguage(matches[0][1]),
-	}
-	result, err := utils.HttpReadBodyJsonMap(http.MethodPost, actionURL, utils.ContentTypeMFD, params, nil)
+	apiURL := netsarangDownloadAPIBaseURL + "/d/d/" + match[1]
+	result, err := utils.HttpReadBodyJsonMap(http.MethodGet, apiURL, utils.ContentTypeMFD, nil, nil)
 	if err != nil {
 		return "", err
+	}
+	if okResult, ok := result["result"].(bool); ok && !okResult {
+		return "", errors.New("没有获取到url")
 	}
 	downlink, ok := result["downlink"].(string)
 	if !ok || downlink == "" {
@@ -319,23 +336,4 @@ func resolveNetsarangDownloadURL(text, actionURL string) (string, error) {
 	}
 	// 将安装版地址替换为专业版下载地址
 	return strings.Replace(downlink, ".exe", "r.exe", -1), nil
-}
-
-// netsarangLanguage 将邮件链接中的语言代码映射为下载接口的 language 参数。
-// lang 为链接中的语言代码。
-func netsarangLanguage(lang string) string {
-	switch lang {
-	case "en":
-		return "2"
-	case "ko":
-		return "1"
-	case "zh":
-		return "3"
-	case "ru":
-		return "8"
-	case "pt":
-		return "9"
-	default:
-		return "en"
-	}
 }
