@@ -294,7 +294,7 @@ func randomMixed(n int) string {
 	return string(b)
 }
 
-// defaultAggregator 是包级默认聚合器，按固定顺序注册五个 SVP 来源。
+// defaultAggregator 是包级默认聚合器，按固定顺序注册七个 SVP 来源。
 var defaultAggregator = NewAggregator(3*time.Minute,
 	Source{Name: "abshare-git", Fetch: getSvpAbshareGit},
 	Source{Name: "abshare-dp", Fetch: getSvpAbshareDP},
@@ -314,6 +314,8 @@ var defaultAggregator = NewAggregator(3*time.Minute,
 		},
 	},
 	Source{Name: "youneed", Fetch: getSvpYouneed},
+	Source{Name: "cfmem", Fetch: getSvpCfmem},
+	Source{Name: "nodebuf", Fetch: getSvpNodebuf},
 )
 
 // GetSvpAll 使用默认聚合器获取 base64 编码的 SVP 内容。

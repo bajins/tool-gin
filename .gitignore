@@ -92,3 +92,6 @@ fabric.properties
 # vendor/
 
 build/
+
+# nodebuf 会话 Cookie 配置文件（敏感信息）
+/config/nodebuf_session

@@ -1,8 +1,8 @@
 package reptile
 
 /**
- * svp_instance.go 实现五个默认 SVP 来源的抓取逻辑：
- * 每个来源返回按行分隔的明文内容，优先使用 resty 直连解析，
+ * svp_instance.go 实现默认 SVP 来源的抓取逻辑（nodebuf 来源见 svp_nodebuf.go）：
+ * 多数来源返回按行分隔的明文内容，优先使用 resty 直连解析，
  * 必要时模拟表单提交评论，最后回退到无头浏览器读取页面内容。
  */
 
@@ -27,6 +27,9 @@ import (
 
 // svpRequestTimeout 是单个 HTTP 请求的超时时间
 const svpRequestTimeout = 30 * time.Second
+
+// cfmemPageURL 是 cfmem 免费订阅页地址
+const cfmemPageURL = "https://www.cfmem.com/free-subscription"
 
 // shanghaiLoc 东八区时区，环境缺少 tzdata 时回退为固定偏移
 var shanghaiLoc = func() *time.Location {
@@ -433,4 +436,85 @@ func getSvpYouneed(ctx context.Context) (string, error) {
 		parts = append(parts, res) // 合并结果
 	}
 	return strings.Join(parts, "\n"), nil
+}
+
+// getSvpCfmem 从 cfmem 免费订阅页获取 V2Ray 订阅链接并抓取解析内容。
+//
+// ctx 控制各请求的生命周期。
+func getSvpCfmem(ctx context.Context) (string, error) {
+	return fetchSvpCfmem(ctx, cfmemPageURL)
+}
+
+// fetchSvpCfmem 请求指定的 cfmem 免费订阅页，提取 V2Ray 订阅链接并抓取其内容。
+//
+// ctx 控制各请求的生命周期；pageURL 为免费订阅页地址。
+func fetchSvpCfmem(ctx context.Context, pageURL string) (string, error) {
+	client := resty.New().SetTimeout(svpRequestTimeout).SetHeader("User-Agent", utils.UserAgent)
+	resp, err := client.R().SetContext(ctx).Get(pageURL)
+	if err != nil {
+		return "", err
+	}
+	if resp.IsError() {
+		return "", fmt.Errorf("请求失败: %v", resp.Status())
+	}
+	subURL, expired, err := parseCfmemPage(resp.Body(), time.Now())
+	if err != nil {
+		return "", err
+	}
+	// 页面已过期时不再请求可能失效的订阅链接
+	if expired {
+		return "", nil
+	}
+	subResp, err := client.R().SetContext(ctx).Get(subURL)
+	if err != nil {
+		return "", err
+	}
+	if subResp.IsError() {
+		return "", fmt.Errorf("请求失败: %v", subResp.Status())
+	}
+	content := parseSubscriptionContent(subResp.Body())
+	if content == "" {
+		return "", errors.New("cfmem 订阅内容解析失败")
+	}
+	return content, nil
+}
+
+// parseCfmemPage 解析 cfmem 免费订阅页，返回 V2Ray 订阅链接与是否已过期。
+//
+// htmlContent 为页面原始 HTML；now 为当前时间，用于与页面 data-expires 比较。
+func parseCfmemPage(htmlContent []byte, now time.Time) (string, bool, error) {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(htmlContent))
+	if err != nil {
+		return "", false, err
+	}
+	// data-expires 缺失或无法解析时视为未过期
+	if raw, ok := doc.Find(`#subscriptions[data-expires]`).Attr("data-expires"); ok {
+		if expires, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && now.UnixMilli() >= expires {
+			return "", true, nil
+		}
+	}
+	href, ok := doc.Find(`#choices > div > div:nth-child(3) > div > a`).Attr("href")
+	if !ok || strings.TrimSpace(href) == "" {
+		return "", false, errors.New("未找到 cfmem V2Ray 订阅链接")
+	}
+	return strings.TrimSpace(href), false, nil
+}
+
+// parseSubscriptionContent 解析订阅响应内容，优先按明文节点链接返回，
+// 否则尝试标准或 URL 安全 Base64 解码并校验包含协议前缀。
+//
+// content 为订阅响应体；无法解析为订阅内容时返回空串。
+func parseSubscriptionContent(content []byte) string {
+	body := strings.TrimSpace(string(content))
+	if strings.Contains(body, "://") {
+		return body
+	}
+	decoded, err := base64.StdEncoding.DecodeString(body)
+	if err != nil {
+		decoded, err = base64.URLEncoding.DecodeString(body)
+	}
+	if err != nil || !strings.Contains(string(decoded), "://") {
+		return ""
+	}
+	return strings.TrimSpace(string(decoded))
 }
