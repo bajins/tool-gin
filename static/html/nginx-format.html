@@ -21,6 +21,24 @@
     <script type="text/javascript" src="/static/js/detection.js"></script>
 
     <style>
+        /* flex 纵向容器中 auto 外边距会让内容区按内容收缩，这里显式撑到原最大宽度（内容区 768px） */
+        .content {
+            box-sizing: border-box;
+            width: 100%;
+            max-width: max(calc(768px + 2em), var(--page-min-width, 0px));
+        }
+
+        /* 拖动文本域横向放大时由脚本写入 --page-min-width，让标题栏、内容区与底部同步变宽 */
+        .main {
+            min-width: max(100%, var(--page-min-width, 0px));
+        }
+
+        .header {
+            box-sizing: border-box;
+            width: 100%;
+            max-width: max(calc(768px + 2em), var(--page-min-width, 0px));
+        }
+
         .content-top {
             text-align: center;
         }
@@ -40,7 +58,7 @@
             display: block;
             box-sizing: border-box;
             width: 100%;
-            max-width: 100%;
+            /* 不限制 max-width，允许原生拖动横向放大，整页宽度由脚本同步 */
             height: 60vh;
             min-height: 360px;
             max-height: 100%;
@@ -105,6 +123,32 @@
         </div>
     </div>
 </div>
+
+<script>
+    (function () {
+        'use strict';
+
+        var textarea = document.getElementById('text-code');
+        if (!textarea || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+        var main = document.querySelector('.main');
+        var content = document.querySelector('.content');
+
+        /**
+         * 同步页面最小宽度：文本域宽度加上内容区左右内边距，
+         * 使原生拖动横向放大时标题栏、内容区与底部一起变宽。
+         */
+        function syncPageWidth() {
+            var contentStyle = window.getComputedStyle(content);
+            var gutter = parseFloat(contentStyle.paddingLeft) + parseFloat(contentStyle.paddingRight);
+            var width = textarea.getBoundingClientRect().width + gutter;
+            main.style.setProperty('--page-min-width', Math.ceil(width) + 'px');
+        }
+
+        new ResizeObserver(syncPageWidth).observe(textarea);
+    })();
+</script>
 
 <!-- 统计代码 -->
 <!-- Global site tag (gtag.js) - Google Analytics -->

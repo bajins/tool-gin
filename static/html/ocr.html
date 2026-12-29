@@ -27,8 +27,80 @@
             line-height: 1.6;
         }
 
+        /* 宽屏下放宽左右两栏容器宽度，标题栏与内容区保持同宽对齐 */
+        .header,
+        .content.ocr-content {
+            box-sizing: border-box;
+            width: 100%;
+            max-width: 1600px;
+        }
+
+        /* 内容区纵向弹性布局，使两栏面板铺满视口剩余高度 */
+        .content.ocr-content {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .ocr-layout {
+            display: grid;
+            flex: 1;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 20px;
+            align-items: stretch;
+        }
+
+        .ocr-panel {
+            min-width: 0;
+            padding: 20px;
+            border: 1px solid #e3e7ec;
+            border-radius: 8px;
+            background: #fff;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, .03);
+        }
+
+        /* 左栏表单纵向撑满面板，拖拽区拉高吸满剩余空间，提交按钮固定在底部 */
+        .ocr-input-panel {
+            display: flex;
+            flex-direction: column;
+        }
+
+        #ocr-form {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+        }
+
+        .image-group {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+        }
+
+        .image-group .drop-zone {
+            flex: 1;
+        }
+
         .form-group {
             margin-bottom: 16px;
+        }
+
+        /* 标签与粘贴按钮同行排列，窄屏时自动换行 */
+        .field-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin: .25em 0;
+        }
+
+        .field-head .field-label {
+            margin: 0;
+        }
+
+        .field-head .pure-button {
+            margin: 0;
+            padding: .3em .8em;
+            font-size: 90%;
         }
 
         .field-hint {
@@ -37,16 +109,87 @@
             color: #666;
         }
 
+        .file-input {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            margin: -1px;
+            padding: 0;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
+            border: 0;
+        }
+
+        .drop-zone {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 220px;
+            padding: 16px;
+            box-sizing: border-box;
+            border: 2px dashed #c9d2dc;
+            border-radius: 8px;
+            background: #fafbfc;
+            transition: border-color .15s ease, background-color .15s ease;
+        }
+
+        .drop-zone.is-empty {
+            cursor: pointer;
+        }
+
+        .drop-zone.is-empty:hover,
+        .drop-zone.is-dragover {
+            border-color: #2a6a88;
+            background: #f1f7fb;
+        }
+
+        .drop-zone.is-empty:focus-visible {
+            outline: 2px solid #2a6a88;
+            outline-offset: 2px;
+        }
+
+        .drop-zone.has-preview {
+            padding: 12px;
+            border-style: solid;
+            border-color: #e3e7ec;
+            background: #f7f8fa;
+        }
+
+        .drop-empty {
+            text-align: center;
+        }
+
+        .drop-icon {
+            display: block;
+            margin: 0 auto 8px;
+            color: #8a97a5;
+        }
+
+        .drop-title {
+            margin-bottom: 4px;
+            font-weight: bold;
+            color: #4b4b4b;
+        }
+
         .file-actions {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             gap: 10px;
-            margin-top: 8px;
+            margin-top: 12px;
+        }
+
+        .file-actions .pure-button {
+            margin: 0;
         }
 
         .file-source {
             margin-top: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 100%;
         }
 
         .alert {
@@ -68,20 +211,25 @@
         }
 
         .submit-button {
-            margin-top: 10px;
+            box-sizing: border-box;
+            width: 100%;
+            margin-top: 4px;
+            padding: .7em 1em;
+            font-size: 105%;
         }
 
         .preview-container {
             position: relative;
             display: inline-block;
             max-width: 100%;
-            margin-top: 16px;
             line-height: 0;
         }
 
         .preview-container img {
             display: block;
             max-width: 100%;
+            max-height: 420px;
+            width: auto;
             height: auto;
         }
 
@@ -89,11 +237,13 @@
             position: absolute;
             border: 2px solid #d9534f;
             box-sizing: border-box;
+            background-color: rgba(217, 83, 79, .08);
             pointer-events: none;
         }
 
         .result-section {
-            margin-top: 24px;
+            display: flex;
+            flex-direction: column;
         }
 
         .result-section h3 {
@@ -104,12 +254,34 @@
             margin: 16px 0 8px;
         }
 
+        .result-empty {
+            display: flex;
+            flex: 1;
+            align-items: center;
+            justify-content: center;
+            min-height: 220px;
+            padding: 32px 16px;
+            text-align: center;
+            color: #666;
+        }
+
+        .result-body {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
+            min-width: 0;
+        }
+
         .result-actions {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             gap: 10px;
             margin-bottom: 12px;
+        }
+
+        .result-actions .pure-button {
+            margin: 0;
         }
 
         .copy-hint {
@@ -142,6 +314,8 @@
             margin: 0;
             padding: 0;
             list-style: none;
+            max-height: 260px;
+            overflow-y: auto;
         }
 
         .item-list li {
@@ -181,6 +355,21 @@
             margin-left: 5px;
         }
 
+        @media (max-width: 48em) {
+            .ocr-layout {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .ocr-panel {
+                padding: 16px;
+            }
+
+            .result-empty {
+                min-height: 120px;
+                padding: 20px 16px;
+            }
+        }
+
         @media (max-width: 35.5em) {
             .header h1 {
                 font-size: 220%;
@@ -204,57 +393,85 @@
         <h1 data-i18n="ocr.h1">OCR 文字识别</h1>
         <h2 data-i18n="ocr.h2">支持 PaddleOCR 通用文字识别与 DdddOCR 验证码识别、文本区域检测</h2>
     </div>
-    <div class="content">
+    <div class="content ocr-content">
         <div id="ocr-error" class="alert alert-error" role="alert" hidden></div>
 
-        <form id="ocr-form" class="pure-form pure-form-stacked" method="post" action="/ocr"
-              enctype="multipart/form-data">
-            <div class="form-group">
-                <label for="engine"><b data-i18n="ocr.engine">1. 识别引擎:</b></label>
-                <select class="pure-input-1" id="engine" name="engine">
-                    <option value="paddle" selected data-i18n="ocr.engine.paddle">PaddleOCR 通用文字识别</option>
-                    <option value="ddddocr-captcha" data-i18n="ocr.engine.ddddocrCaptcha">DdddOCR 验证码识别</option>
-                    <option value="ddddocr-detect" data-i18n="ocr.engine.ddddocrDetect">DdddOCR 文本区域检测</option>
-                </select>
-            </div>
+        <div class="ocr-layout">
+            <section class="ocr-panel ocr-input-panel">
+                <form id="ocr-form" class="pure-form pure-form-stacked" method="post" action="/ocr"
+                      enctype="multipart/form-data">
+                    <div class="form-group">
+                        <label for="engine"><b data-i18n="ocr.engine">1. 识别引擎:</b></label>
+                        <select class="pure-input-1" id="engine" name="engine">
+                            <option value="paddle" selected data-i18n="ocr.engine.paddle">PaddleOCR 通用文字识别</option>
+                            <option value="ddddocr-captcha" data-i18n="ocr.engine.ddddocrCaptcha">DdddOCR 验证码识别</option>
+                            <option value="ddddocr-detect" data-i18n="ocr.engine.ddddocrDetect">DdddOCR 文本区域检测</option>
+                        </select>
+                    </div>
 
-            <div class="form-group">
-                <label for="image"><b data-i18n="ocr.image">2. 选择或粘贴图片:</b></label>
-                <input class="pure-input-1" type="file" id="image" name="image"
-                       accept="image/png,image/jpeg,image/bmp,image/webp,image/gif">
-                <p class="field-hint" data-i18n="ocr.imageHint">支持 JPG、PNG、BMP、WEBP 格式，最大 20MB；可直接按 Ctrl+V 粘贴剪贴板图片</p>
-                <div class="file-actions">
-                    <button id="paste-button" class="pure-button" type="button" data-i18n="ocr.paste">粘贴图片</button>
-                    <span id="file-source" class="field-hint file-source" role="status" aria-live="polite"
-                          hidden></span>
+                    <div class="form-group image-group">
+                        <div class="field-head">
+                            <span class="field-label"><b data-i18n="ocr.image">2. 选择或粘贴图片:</b></span>
+                            <button id="paste-button" class="pure-button" type="button"
+                                    data-i18n="ocr.paste">粘贴图片</button>
+                        </div>
+                        <input class="file-input" type="file" id="image" name="image"
+                               accept="image/png,image/jpeg,image/bmp,image/webp,image/gif"
+                               aria-label="选择图片" data-i18n-aria-label="ocr.chooseImage">
+                        <div id="drop-zone" class="drop-zone is-empty" role="button" tabindex="0"
+                             aria-label="选择图片" data-i18n-aria-label="ocr.chooseImage">
+                            <div id="drop-empty" class="drop-empty">
+                                <svg class="drop-icon" viewBox="0 0 24 24" width="40" height="40"
+                                     aria-hidden="true" focusable="false">
+                                    <path d="M12 16V4m0 0L7 9m5-5l5 5M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"
+                                          fill="none" stroke="currentColor" stroke-width="1.6"
+                                          stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                                <p class="drop-title" data-i18n="ocr.dropTitle">点击选择图片，或拖拽图片到此处</p>
+                                <p class="field-hint" data-i18n="ocr.imageHint">支持 JPG、PNG、BMP、WEBP 格式，最大 20MB；可直接按 Ctrl+V 粘贴剪贴板图片</p>
+                            </div>
+                            <div id="preview-container" class="preview-container" hidden>
+                                <img id="preview-image" alt="待识别图片预览" data-i18n-alt="ocr.previewAlt">
+                            </div>
+                        </div>
+                        <div id="file-actions" class="file-actions" hidden>
+                            <button id="replace-button" class="pure-button" type="button"
+                                    data-i18n="ocr.replace" hidden>更换图片</button>
+                            <button id="remove-button" class="pure-button" type="button"
+                                    data-i18n="ocr.remove" hidden>移除图片</button>
+                            <span id="file-source" class="field-hint file-source" role="status" aria-live="polite"
+                                  hidden></span>
+                        </div>
+                    </div>
+
+                    <button id="submit-button" class="pure-button pure-button-primary submit-button"
+                            type="submit" data-i18n="ocr.submit">
+                        开始识别
+                    </button>
+                </form>
+            </section>
+
+            <section id="result-section" class="ocr-panel result-section">
+                <h3 data-i18n="ocr.resultTitle">识别结果</h3>
+                <p id="result-empty" class="result-empty" data-i18n="ocr.resultPlaceholder">
+                    选择或粘贴图片并点击「开始识别」，识别结果将显示在这里
+                </p>
+                <div id="result-body" class="result-body" hidden>
+                    <div id="ocr-status" class="alert alert-success" role="status" aria-live="polite" hidden></div>
+
+                    <div class="result-actions">
+                        <button id="copy-button" class="pure-button" type="button" data-i18n="ocr.copy">复制文本</button>
+                        <span id="copy-hint" class="copy-hint" role="status" aria-live="polite" hidden></span>
+                    </div>
+
+                    <label for="result-text" data-i18n="ocr.resultLabel">识别结果:</label>
+                    <textarea id="result-text" class="result-text" rows="6" readonly></textarea>
+
+                    <h4 data-i18n="ocr.itemDetails">文本块明细</h4>
+                    <ol id="item-list" class="item-list"></ol>
                 </div>
-            </div>
-
-            <button id="submit-button" class="pure-button pure-button-primary pure-input-rounded submit-button"
-                    type="submit" data-i18n="ocr.submit">
-                开始识别
-            </button>
-        </form>
-
-        <div id="preview-container" class="preview-container" hidden>
-            <img id="preview-image" alt="待识别图片预览" data-i18n-alt="ocr.previewAlt">
+            </section>
         </div>
-
-        <section id="result-section" class="result-section" hidden>
-            <h3 data-i18n="ocr.resultTitle">识别结果</h3>
-            <div id="ocr-status" class="alert alert-success" role="status" aria-live="polite" hidden></div>
-
-            <div class="result-actions">
-                <button id="copy-button" class="pure-button" type="button" data-i18n="ocr.copy">复制文本</button>
-                <span id="copy-hint" class="copy-hint" role="status" aria-live="polite" hidden></span>
-            </div>
-
-            <label for="result-text" data-i18n="ocr.resultLabel">识别结果:</label>
-            <textarea id="result-text" class="result-text" rows="6" readonly></textarea>
-
-            <h4 data-i18n="ocr.itemDetails">文本块明细</h4>
-            <ol id="item-list" class="item-list"></ol>
-        </section>
     </div>
     <div class="pure-g footer">
         <div class="pure-u-1-2 legal-license" data-i18n-html="common.footerLicense">
@@ -285,13 +502,19 @@
         var engineSelect = document.getElementById('engine');
         var imageInput = document.getElementById('image');
         var pasteButton = document.getElementById('paste-button');
+        var fileActions = document.getElementById('file-actions');
         var fileSource = document.getElementById('file-source');
         var submitButton = document.getElementById('submit-button');
         var errorBox = document.getElementById('ocr-error');
         var statusBox = document.getElementById('ocr-status');
         var previewContainer = document.getElementById('preview-container');
         var previewImage = document.getElementById('preview-image');
-        var resultSection = document.getElementById('result-section');
+        var dropZone = document.getElementById('drop-zone');
+        var dropEmpty = document.getElementById('drop-empty');
+        var replaceButton = document.getElementById('replace-button');
+        var removeButton = document.getElementById('remove-button');
+        var resultEmpty = document.getElementById('result-empty');
+        var resultBody = document.getElementById('result-body');
         var resultText = document.getElementById('result-text');
         var itemList = document.getElementById('item-list');
         var copyButton = document.getElementById('copy-button');
@@ -404,7 +627,8 @@
                 itemList.removeChild(itemList.firstChild);
             }
             clearBoxes();
-            resultSection.hidden = true;
+            resultBody.hidden = true;
+            resultEmpty.hidden = false;
             hasResult = false;
             lastResultData = null;
         }
@@ -427,7 +651,8 @@
 
             var textSpan = document.createElement('span');
             textSpan.className = 'item-text';
-            var emptyText = currentEngine === 'ddddocr-detect' ? t('ocr.item.region') : t('ocr.item.noText');
+            // 普通识别无文字时不展示占位提示，仅文本区域检测模式保留区域标注
+            var emptyText = currentEngine === 'ddddocr-detect' ? t('ocr.item.region') : '';
             textSpan.textContent = text || emptyText;
             li.appendChild(textSpan);
 
@@ -518,7 +743,8 @@
                 statusMessage = t('ocr.status.noText');
             }
             showStatus(statusMessage);
-            resultSection.hidden = false;
+            resultEmpty.hidden = true;
+            resultBody.hidden = false;
             hasResult = true;
             lastResultData = data;
         }
@@ -584,10 +810,27 @@
         }
 
         /**
+         * 让预览容器尺寸贴合图片实际渲染尺寸，确保识别框百分比与图片精确对齐
+         */
+        function syncPreviewSize() {
+            previewContainer.style.width = '';
+            previewContainer.style.height = '';
+            if (!selectedFile || !previewImage.complete || !previewImage.naturalWidth) {
+                return;
+            }
+            var width = previewImage.clientWidth;
+            var height = previewImage.clientHeight;
+            if (width > 0 && height > 0) {
+                previewContainer.style.width = width + 'px';
+                previewContainer.style.height = height + 'px';
+            }
+        }
+
+        /**
          * 应用新的待识别图片并刷新预览，同时清空旧结果
          *
          * @param file 图片 File 对象，为空表示清空当前选择
-         * @param sourceKey 图片来源标识（selected / pasted）
+         * @param sourceKey 图片来源标识（selected / pasted / dropped）
          */
         function applySelectedFile(file, sourceKey) {
             hideError();
@@ -596,9 +839,21 @@
 
             selectedFile = file || null;
             fileSourceKey = selectedFile ? sourceKey : null;
+            dropZone.classList.remove('is-dragover');
+            previewContainer.style.width = '';
+            previewContainer.style.height = '';
+
             if (!selectedFile) {
                 previewImage.removeAttribute('src');
                 previewContainer.hidden = true;
+                dropEmpty.hidden = false;
+                dropZone.classList.add('is-empty');
+                dropZone.classList.remove('has-preview');
+                dropZone.setAttribute('role', 'button');
+                dropZone.setAttribute('tabindex', '0');
+                fileActions.hidden = true;
+                replaceButton.hidden = true;
+                removeButton.hidden = true;
                 renderFileSource();
                 return;
             }
@@ -606,7 +861,34 @@
             previewUrl = URL.createObjectURL(selectedFile);
             previewImage.src = previewUrl;
             previewContainer.hidden = false;
+            dropEmpty.hidden = true;
+            dropZone.classList.remove('is-empty');
+            dropZone.classList.add('has-preview');
+            dropZone.removeAttribute('role');
+            dropZone.removeAttribute('tabindex');
+            fileActions.hidden = false;
+            replaceButton.hidden = false;
+            removeButton.hidden = false;
             renderFileSource();
+            syncPreviewSize();
+        }
+
+        /**
+         * 从文件列表中提取第一张图片文件
+         *
+         * @param files FileList 或文件数组
+         * @return 图片 File 对象，未找到时返回 null
+         */
+        function getImageFromFileList(files) {
+            if (!files || !files.length) {
+                return null;
+            }
+            for (var i = 0; i < files.length; i++) {
+                if (files[i].type && files[i].type.indexOf('image/') === 0) {
+                    return files[i];
+                }
+            }
+            return null;
         }
 
         /**
@@ -629,15 +911,7 @@
                 }
             }
             // 部分浏览器仅通过 files 暴露剪贴板文件
-            var files = clipboardData.files;
-            if (files && files.length) {
-                for (var j = 0; j < files.length; j++) {
-                    if (files[j].type && files[j].type.indexOf('image/') === 0) {
-                        return files[j];
-                    }
-                }
-            }
-            return null;
+            return getImageFromFileList(clipboardData.files);
         }
 
         /**
@@ -700,6 +974,72 @@
         imageInput.addEventListener('change', function () {
             var file = imageInput.files && imageInput.files[0];
             applySelectedFile(file || null, 'selected');
+        });
+
+        // 图片加载完成或窗口尺寸变化后重新对齐预览容器与图片尺寸
+        previewImage.addEventListener('load', syncPreviewSize);
+        window.addEventListener('resize', syncPreviewSize);
+
+        // 空状态点击或键盘操作上传区时打开文件选择；已有预览时由按钮控制更换与移除
+        dropZone.addEventListener('click', function () {
+            if (selectedFile) {
+                return;
+            }
+            imageInput.value = '';
+            imageInput.click();
+        });
+
+        dropZone.addEventListener('keydown', function (event) {
+            if (selectedFile) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                imageInput.value = '';
+                imageInput.click();
+            }
+        });
+
+        // 支持把图片拖拽到上传区，复用与选择图片相同的预览流程
+        dropZone.addEventListener('dragenter', function (event) {
+            event.preventDefault();
+            dropZone.classList.add('is-dragover');
+        });
+
+        dropZone.addEventListener('dragover', function (event) {
+            event.preventDefault();
+            if (event.dataTransfer) {
+                event.dataTransfer.dropEffect = 'copy';
+            }
+            dropZone.classList.add('is-dragover');
+        });
+
+        dropZone.addEventListener('dragleave', function (event) {
+            if (!dropZone.contains(event.relatedTarget)) {
+                dropZone.classList.remove('is-dragover');
+            }
+        });
+
+        dropZone.addEventListener('drop', function (event) {
+            event.preventDefault();
+            dropZone.classList.remove('is-dragover');
+            var file = getImageFromFileList(event.dataTransfer && event.dataTransfer.files);
+            if (!file) {
+                showErrorKey('ocr.error.notImage');
+                return;
+            }
+            imageInput.value = '';
+            applySelectedFile(file, 'dropped');
+        });
+
+        replaceButton.addEventListener('click', function () {
+            imageInput.value = '';
+            imageInput.click();
+        });
+
+        removeButton.addEventListener('click', function () {
+            imageInput.value = '';
+            applySelectedFile(null, null);
         });
 
         // 页面任意位置按 Ctrl+V 粘贴图片；剪贴板不含图片时保留默认行为

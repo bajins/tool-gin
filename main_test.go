@@ -408,7 +408,7 @@ func stubHTMLToPDFConvert(t *testing.T, fn func(context.Context, string, html2pd
 	t.Cleanup(func() { htmlToPDFConvert = old })
 }
 
-// newHTMLToPDFUploadRequest 构造 /wp 的 multipart 上传请求。
+// newHTMLToPDFUploadRequest 构造 /html2pdf 的 multipart 上传请求。
 // filename 为空且 content 为 nil 时不创建 html_file 字段，用于模拟缺少文件。
 func newHTMLToPDFUploadRequest(t *testing.T, filename string, content []byte, fields map[string]string) *http.Request {
 	t.Helper()
@@ -431,7 +431,7 @@ func newHTMLToPDFUploadRequest(t *testing.T, filename string, content []byte, fi
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/wp", &buf)
+	req := httptest.NewRequest(http.MethodPost, "/html2pdf", &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	return req
 }
@@ -440,10 +440,10 @@ func TestHTMLToPDFPage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := newRouter()
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/wp", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/html2pdf", nil))
 	assertHTMLPage(t, w)
-	if !strings.Contains(w.Body.String(), `action="/wp"`) {
-		t.Fatalf("page does not post to /wp: %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `action="/html2pdf"`) {
+		t.Fatalf("page does not post to /html2pdf: %s", w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), `name="converter"`) {
 		t.Fatalf("page does not offer converter selection: %s", w.Body.String())
@@ -576,78 +576,6 @@ func TestHTMLToPDFUploadConversionFailure(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "render exploded") {
 		t.Fatalf("internal error leaked to page: %s", w.Body.String())
-	}
-}
-
-func TestGeneratePDFSuccess(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	wantPDF := []byte("%PDF-1.7 report")
-	var gotHTML string
-	var gotOpts html2pdf.Options
-	stubHTMLToPDFConvert(t, func(_ context.Context, html string, opts html2pdf.Options) ([]byte, error) {
-		gotHTML = html
-		gotOpts = opts
-		return wantPDF, nil
-	})
-	r := newRouter()
-	body := "<h1>Hello</h1><p>这是一个测试</p>"
-	req := httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader(body))
-	req.Header.Set("Content-Type", "text/html")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	if got := w.Header().Get("Content-Type"); got != "application/pdf" {
-		t.Fatalf("content-type = %q", got)
-	}
-	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="generated_report.pdf"` {
-		t.Fatalf("content-disposition = %q", got)
-	}
-	if !bytes.Equal(w.Body.Bytes(), wantPDF) {
-		t.Fatalf("body = %q", w.Body.Bytes())
-	}
-	if gotHTML != body {
-		t.Fatalf("converter html = %q", gotHTML)
-	}
-	if gotOpts != html2pdf.DefaultOptions() {
-		t.Fatalf("opts = %+v, want defaults", gotOpts)
-	}
-}
-
-func TestGeneratePDFEmptyBody(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
-		t.Fatal("converter must not be called")
-		return nil, nil
-	})
-	r := newRouter()
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader("  \n")))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	if code := decodeResponseCode(t, w); code != http.StatusBadRequest {
-		t.Fatalf("code = %d", code)
-	}
-}
-
-func TestGeneratePDFConversionFailure(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
-		return nil, errors.New("render exploded")
-	})
-	r := newRouter()
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader("<p>hi</p>")))
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
-	}
-	if code := decodeResponseCode(t, w); code != http.StatusInternalServerError {
-		t.Fatalf("code = %d", code)
-	}
-	if strings.Contains(w.Body.String(), "render exploded") {
-		t.Fatalf("internal error leaked: %s", w.Body.String())
 	}
 }
 
@@ -1031,24 +959,6 @@ func TestEnglishResponses(t *testing.T) {
 		}
 	})
 
-	t.Run("should return english generate pdf error when x-lang is en", func(t *testing.T) {
-		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader(""))
-		req.Header.Set("Content-Type", "text/html")
-		req.Header.Set("X-Lang", "en")
-		r.ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d", w.Code)
-		}
-		var resp Response
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(resp.Message, "No HTML content provided") {
-			t.Fatalf("message = %q", resp.Message)
-		}
-	})
-
 	t.Run("should render english html2pdf page error when form lang is en", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		req := newHTMLToPDFUploadRequest(t, "", nil, map[string]string{"lang": "en"})
@@ -1145,7 +1055,7 @@ func TestPagesIncludeI18n(t *testing.T) {
 	}{
 		{"/", "index"},
 		{"/nginx-format", "nginx-format"},
-		{"/wp", "html2pdf"},
+		{"/html2pdf", "html2pdf"},
 		{"/ocr", "ocr"},
 		{"/markdown", "markdown"},
 	}
@@ -1168,7 +1078,7 @@ func TestPagesIncludeI18n(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/wp", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/html2pdf", nil))
 	if !strings.Contains(w.Body.String(), `name="lang"`) {
 		t.Fatalf("html2pdf page is missing lang hidden input")
 	}

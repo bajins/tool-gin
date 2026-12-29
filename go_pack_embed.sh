@@ -64,8 +64,8 @@ for item in ${os_arch_array}; do
     export CGO_ENABLED=0
     flags="-s -w"
   fi
-  # 编译二进制文件并输出到build目录
-  go build -ldflags=$flags -o "build/$binary_file" -buildvcs=false -trimpath
+  # 编译二进制文件并输出到build目录（nomsgpack 剔除 gin 未使用的 msgpack 绑定）
+  go build -tags nomsgpack -ldflags=$flags -o "build/$binary_file" -buildvcs=false -trimpath
 done
 
 # 还原默认分隔符

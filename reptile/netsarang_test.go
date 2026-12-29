@@ -45,6 +45,30 @@ func TestNormalizeNetsarangProduct(t *testing.T) {
 	}
 }
 
+func TestGetInfoErrorIncludesProductAndStage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><body></body></html>`))
+	}))
+	defer srv.Close()
+	oldSite := netsarangSiteBaseURL
+	netsarangSiteBaseURL = srv.URL
+	t.Cleanup(func() { netsarangSiteBaseURL = oldSite })
+
+	s := NewNetsarangService(nil)
+	s.newAccount = func(context.Context) (*tempmail.Account, error) {
+		return &tempmail.Account{}, nil
+	}
+	_, err := s.GetInfo(context.Background(), "Xshell")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"netsarang xshell", "提交试用申请失败", "没有找到提交表单"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want contains %q", err, want)
+		}
+	}
+}
+
 func TestGetInfoUnsupportedProductReturnsSentinel(t *testing.T) {
 	s := NewNetsarangService(nil)
 	_, err := s.GetInfo(context.Background(), "nope")

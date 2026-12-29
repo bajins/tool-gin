@@ -401,39 +401,6 @@ func HTMLToPDF(c *gin.Context) {
 	c.Data(http.StatusOK, "application/pdf", pdf)
 }
 
-// GeneratePDF 接收请求体中的原始 HTML 并返回 A4 纵向 PDF。
-// c 为请求上下文，请求体按 UTF-8 解析，错误以 JSON 响应返回。
-func GeneratePDF(c *gin.Context) {
-	data, err := io.ReadAll(io.LimitReader(c.Request.Body, maxHTML2PDFBytes+1))
-	if err != nil {
-		respondError(c, http.StatusBadRequest, localize(c, "读取请求体失败", "Failed to read the request body"))
-		return
-	}
-	if len(data) > maxHTML2PDFBytes {
-		respondError(c, http.StatusRequestEntityTooLarge, localize(c, "请求体过大，最大支持 20MB", "Request body is too large; maximum size is 20MB"))
-		return
-	}
-	if !utf8.Valid(data) {
-		respondError(c, http.StatusBadRequest, localize(c, "HTML 内容必须是 UTF-8 编码", "HTML content must be UTF-8 encoded"))
-		return
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		respondError(c, http.StatusBadRequest, localize(c, "请求体中未提供 HTML 内容", "No HTML content provided in the request body"))
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), htmlToPDFTimeout)
-	defer cancel()
-	pdf, err := htmlToPDFConvert(ctx, string(data), html2pdf.DefaultOptions())
-	if err != nil {
-		log.Println("HTML 转 PDF 失败:", err)
-		respondError(c, http.StatusInternalServerError, localize(c, "PDF 转换过程中发生错误", "An error occurred while converting to PDF"))
-		return
-	}
-	c.Header("Content-Disposition", `attachment; filename="generated_report.pdf"`)
-	c.Data(http.StatusOK, "application/pdf", pdf)
-}
-
 // ocrRecognize 识别图片文字，测试中可替换为离线桩函数。
 var ocrRecognize = ocr.Recognize
 

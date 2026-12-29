@@ -205,15 +205,16 @@ tbody tr:nth-child(odd) {
     font-family: "Raleway", "Helvetica Neue", Helvetica, Arial, sans-serif;
     max-width: 768px;
     margin: 0 auto;
-    padding: 1em;
+    /* 左右对称预留按钮空间，避免窄屏时右上角语言切换按钮遮挡标题 */
+    padding: 1em 6em;
     text-align: center;
     border-bottom: 1px solid #eee;
     background: #fff;
     letter-spacing: .05em;
     flex: 0 0 auto;
-    position: relative;
 }
 
+/* 相对页面视口右上角定位，使各页面切换按钮统一位于最右侧 */
 .lang-switch {
     position: absolute;
     top: 12px;
@@ -239,6 +240,11 @@ tbody tr:nth-child(odd) {
 }
 
 @media screen and (max-width: 35.5em) {
+    .header {
+        padding-left: 1em;
+        padding-right: 1em;
+    }
+
     .lang-switch {
         position: static;
         margin-top: .5em;

@@ -165,15 +165,20 @@ var (
 	fallbackFontErr   error
 )
 
-// loadFallbackFonts 惰性解析内嵌中文字体与 Emoji 字体，字体对象可被并发复用。
+// loadFallbackFonts 惰性解压并解析内嵌中文字体与 Emoji 字体，字体对象可被并发复用。
 func loadFallbackFonts() ([]font.Face, error) {
 	fallbackFontsOnce.Do(func() {
-		cjk, err := font.ParseFont(cjkFontData)
+		cjkData, emojiData, err := loadEmbeddedFonts()
 		if err != nil {
 			fallbackFontErr = err
 			return
 		}
-		emoji, err := font.ParseFont(emojiFontData)
+		cjk, err := font.ParseFont(cjkData)
+		if err != nil {
+			fallbackFontErr = err
+			return
+		}
+		emoji, err := font.ParseFont(emojiData)
 		if err != nil {
 			fallbackFontErr = err
 			return

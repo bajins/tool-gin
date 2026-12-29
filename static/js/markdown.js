@@ -22,6 +22,15 @@
     // 键盘方向键调整分隔比例的步长，按住 Shift 使用较大步长
     var SPLIT_KEY_STEP = 0.02;
     var SPLIT_KEY_STEP_LARGE = 0.1;
+    // Html2pdf 导出页面参数：A4 纵向（jsPDF 中 A4 为 595.28 × 841.89 pt）、0.5 英寸页边距
+    var PDF_PAGE = {
+        format: 'a4',
+        orientation: 'portrait',
+        unit: 'in',
+        margin: 0.5
+    };
+    // 可打印区域宽度对应的 CSS 像素（1in = 96px），导出容器取相同宽度，避免超出 html2pdf 页面容器被裁剪
+    var PDF_CONTENT_WIDTH_PX = Math.floor((595.28 / 72 - PDF_PAGE.margin * 2) * 96);
 
     // 与 demo 一致的默认选项，覆盖 Showdown 自带的默认值
     var DEFAULT_OPTIONS = {
@@ -692,13 +701,9 @@
         var levelTrackers = {};
         var headers = root.querySelectorAll('h1, h2, h3, h4, h5');
         var pageHeight = pdf.internal.pageSize.getHeight();
-        var pageWidth = pdf.internal.pageSize.getWidth();
         var totalPages = pdf.internal.getNumberOfPages() || 1;
-        var contentWidth = root.offsetWidth || 800;
-        // 按 letter 页面与 1 英寸页边距估算每页对应的 CSS 像素高度
-        var pxPerPage = pageHeight > 2 && pageWidth > 2
-            ? (pageHeight - 2) * contentWidth / (pageWidth - 2)
-            : 1000;
+        // 每页可打印高度对应的 CSS 像素（1in = 96px），与 html2pdf 按页切片的高度一致
+        var pxPerPage = (pageHeight - PDF_PAGE.margin * 2) * 96;
         if (!Number.isFinite(pxPerPage) || pxPerPage <= 0) {
             pxPerPage = 1000;
         }
@@ -757,7 +762,8 @@
         holder.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;' +
             'overflow:hidden;pointer-events:none;';
         var container = document.createElement('div');
-        container.style.cssText = 'width:800px;padding:24px;' +
+        // 宽度取页面可打印区域宽度，超出会被 html2pdf 页面容器裁掉右侧内容
+        container.style.cssText = 'width:' + PDF_CONTENT_WIDTH_PX + 'px;' +
             'box-sizing:border-box;background:#fff;';
         var article = document.createElement('article');
         article.className = 'markdown-body';
@@ -767,12 +773,16 @@
         document.body.appendChild(holder);
 
         var opt = {
-            margin: 1,
+            margin: PDF_PAGE.margin,
             filename: 'markdown.pdf',
             image: {type: 'jpeg', quality: 0.98},
             // scale 3 像素量为 2 的 2.25 倍，长文导出慢且画布超过浏览器上限时会静默生成空白 PDF
             html2canvas: {scale: 2},
-            jsPDF: {unit: 'in', format: 'letter', orientation: 'portrait'},
+            jsPDF: {
+                unit: PDF_PAGE.unit,
+                format: PDF_PAGE.format,
+                orientation: PDF_PAGE.orientation
+            },
             enableLinks: true
         };
 
@@ -799,7 +809,7 @@
     }
 
     /**
-     * 通过后端 /generate-pdf 导出当前预览并下载文件。
+     * 通过后端 /html2pdf 导出当前预览并下载文件，页面参数与客户端 Html2pdf 导出一致。
      */
     function exportBackend() {
         if (backendBusy) {
@@ -808,25 +818,25 @@
         backendBusy = true;
         weasyprintButton.disabled = true;
 
-        fetch('/generate-pdf', {
+        // /html2pdf 以毫米为单位接收边距，PDF_PAGE.margin 以英寸配置
+        var marginMm = String(PDF_PAGE.margin * 25.4);
+        var form = new FormData();
+        form.append('html_file', new Blob([buildStandaloneHTML()], {type: 'text/html; charset=utf-8'}), 'markdown.html');
+        form.append('page_size', PDF_PAGE.format);
+        form.append('orientation', PDF_PAGE.orientation);
+        form.append('margin_top', marginMm);
+        form.append('margin_bottom', marginMm);
+        form.append('margin_left', marginMm);
+        form.append('margin_right', marginMm);
+        form.append('converter', 'gopdfgo');
+
+        fetch('/html2pdf', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'text/html; charset=utf-8',
-                'X-Lang': I18n.getLang()
-            },
-            body: buildStandaloneHTML()
+            headers: {'X-Lang': I18n.getLang()},
+            body: form
         }).then(function (response) {
             if (!response.ok) {
-                return response.text().then(function (raw) {
-                    var message = '';
-                    try {
-                        var payload = JSON.parse(raw);
-                        message = payload && typeof payload.message === 'string' ? payload.message : '';
-                    } catch (e) {
-                        message = '';
-                    }
-                    throw new Error(message || t('markdown.error.backend'));
-                });
+                throw new Error(t('markdown.error.backend'));
             }
             return response.blob();
         }).then(function (blob) {

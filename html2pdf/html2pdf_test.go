@@ -269,9 +269,13 @@ func TestConvertBlocksLoopbackRemoteAssets(t *testing.T) {
 }
 
 func TestEmbeddedFontsAreTrueType(t *testing.T) {
+	cjk, emoji, err := loadEmbeddedFonts()
+	if err != nil {
+		t.Fatalf("load embedded fonts: %v", err)
+	}
 	for name, data := range map[string][]byte{
-		"cjk":   cjkFontData,
-		"emoji": emojiFontData,
+		"cjk":   cjk,
+		"emoji": emoji,
 	} {
 		if len(data) < 4 {
 			t.Fatalf("%s font too small", name)

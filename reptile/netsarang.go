@@ -129,19 +129,22 @@ func (s *NetsarangService) GetInfo(ctx context.Context, product string) (string,
 	var downloadURL string
 	err := s.withAccount(ctx, func(account *tempmail.Account) error {
 		if err := netsarangSendMail(account.Address(), productName); err != nil {
-			return err
+			return fmt.Errorf("提交试用申请失败: %w", err)
 		}
 		waitCtx, cancel := context.WithTimeout(ctx, netsarangWaitTimeout)
 		defer cancel()
 		message, err := account.WaitMessage(waitCtx)
 		if err != nil {
-			return err
+			return fmt.Errorf("等待下载邮件失败: %w", err)
 		}
 		downloadURL, err = resolveNetsarangDownloadURL(message.Text)
-		return err
+		if err != nil {
+			return fmt.Errorf("解析下载地址失败: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("netsarang %s: %w", cacheKey, err)
 	}
 	s.storeURL(cacheKey, downloadURL)
 	return downloadURL, nil
@@ -239,7 +242,7 @@ func (s *NetsarangService) refreshAll(ctx context.Context) {
 			return
 		}
 		if _, err := s.GetInfo(ctx, product); err != nil {
-			log.Println(err)
+			log.Println("刷新 NetSarang 下载地址失败:", err)
 		}
 	}
 }

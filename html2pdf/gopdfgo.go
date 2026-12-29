@@ -42,11 +42,15 @@ var remoteHTTPClient = &http.Client{
 // convertGopdfgo 使用 gopdfgo 引擎渲染 PDF。
 // ctx 控制取消与超时；htmlContent 为原始 HTML；opts 提供页面参数。
 func convertGopdfgo(ctx context.Context, htmlContent string, opts Options) ([]byte, error) {
+	cjk, emoji, err := loadEmbeddedFonts()
+	if err != nil {
+		return nil, fmt.Errorf("html2pdf: load font: %w", err)
+	}
 	content := InjectStyle(normalizeCJKRadicals(htmlContent), opts.PageCSS())
 	result, err := htmlpdf.Render(ctx, []byte(content), htmlpdf.Options{
 		Fonts: []htmlpdf.Font{
-			{Name: "NotoSansSC-Regular.ttf", Data: cjkFontData},
-			{Name: "NotoEmoji-Regular.ttf", Data: emojiFontData},
+			{Name: "NotoSansSC-Regular.ttf", Data: cjk},
+			{Name: "NotoEmoji-Regular.ttf", Data: emoji},
 		},
 		GenericFamilies: gopdfgoGenericFamilies,
 		Resolver:        fetchRemoteResource,

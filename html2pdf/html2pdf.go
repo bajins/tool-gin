@@ -1,18 +1,22 @@
 // Package html2pdf 将 HTML 转换为 PDF。
 //
 // 支持两个纯 Go 渲染引擎：默认 gopdfgo，可选 folio。页面参数由表单传入并转成
-// @page CSS 注入 HTML；中文字体与 Emoji 字体随二进制内嵌并通过字体回退复用；
+// @page CSS 注入 HTML；中文字体与 Emoji 字体压缩后随二进制内嵌，首次使用时解压并复用；
 // 远程资源抓取会限制超时、体积并拦截内网地址。
 package html2pdf
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,18 +26,54 @@ const (
 	EngineFolio   = "folio"
 )
 
-// cjkFontData 为 Noto Sans SC 的 TrueType 静态字重 400 实例（由 NotoSansSC-VF 实例化，
-// 移除了康熙部首区段 U+2E80–U+2FFF 的 cmap 映射，避免 folio 提取文本时把常用汉字反查成部首字符；
-// 许可证见 fonts/OFL.txt）。folio v0.11.1 嵌入 CFF/OTF 字体时字形不可见，必须使用 TrueType。
+// cjkFontGzip 为 gzip 压缩后的 Noto Sans SC 字体数据，内容为 TrueType 静态字重 400 实例
+// （由 NotoSansSC-VF 实例化，移除了康熙部首区段 U+2E80–U+2FFF 的 cmap 映射，避免 folio
+// 提取文本时把常用汉字反查成部首字符；许可证见 fonts/OFL.txt）。folio v0.11.1 嵌入 CFF/OTF
+// 字体时字形不可见，必须使用 TrueType。压缩存储用于减小二进制体积，首次使用时解压。
 //
-//go:embed fonts/NotoSansSC-Regular.ttf
-var cjkFontData []byte
+//go:embed fonts/NotoSansSC-Regular.ttf.gz
+var cjkFontGzip []byte
 
-// emojiFontData 为 Noto Emoji 的 TrueType 静态字重 400 实例，作为中文字体之后的
-// 回退，渲染 🌟、🚀、📅 等表情符号；许可证见 fonts/OFL-NotoEmoji.txt。
+// emojiFontGzip 为 gzip 压缩后的 Noto Emoji 字体数据，内容为 TrueType 静态字重 400 实例，
+// 作为中文字体之后的回退，渲染 🌟、🚀、📅 等表情符号；许可证见 fonts/OFL-NotoEmoji.txt。
 //
-//go:embed fonts/NotoEmoji-Regular.ttf
-var emojiFontData []byte
+//go:embed fonts/NotoEmoji-Regular.ttf.gz
+var emojiFontGzip []byte
+
+var (
+	embeddedFontsOnce sync.Once
+	cjkFontData       []byte // 解压后的中文字体，两个引擎共享
+	emojiFontData     []byte // 解压后的 Emoji 字体，两个引擎共享
+	embeddedFontsErr  error
+)
+
+// loadEmbeddedFonts 惰性解压内嵌的中文与 Emoji 字体，结果在进程内缓存。
+// 返回解压后的中文与 Emoji 字体 TrueType 字节及解压错误。
+func loadEmbeddedFonts() (cjk, emoji []byte, err error) {
+	embeddedFontsOnce.Do(func() {
+		cjkFontData, embeddedFontsErr = gunzipFont("NotoSansSC-Regular.ttf", cjkFontGzip)
+		if embeddedFontsErr != nil {
+			return
+		}
+		emojiFontData, embeddedFontsErr = gunzipFont("NotoEmoji-Regular.ttf", emojiFontGzip)
+	})
+	return cjkFontData, emojiFontData, embeddedFontsErr
+}
+
+// gunzipFont 解压 gzip 编码的字体数据。
+// name 为字体文件名，仅用于错误信息；compressed 为 gzip 压缩后的字体字节。
+func gunzipFont(name string, compressed []byte) ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, fmt.Errorf("html2pdf: open embedded font %s: %w", name, err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("html2pdf: decompress embedded font %s: %w", name, err)
+	}
+	return data, nil
+}
 
 // 远程资源抓取限制。
 const (

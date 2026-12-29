@@ -87,8 +87,7 @@
         {{if .Error}}
         <div class="alert alert-error" role="alert">{{.Error}}</div>
         {{end}}
-        <form class="pure-form pure-form-stacked" method="post" action="/wp" enctype="multipart/form-data"
-              onsubmit="return disableSubmit(this)">
+        <form class="pure-form pure-form-stacked" method="post" action="/html2pdf" enctype="multipart/form-data">
             <input type="hidden" name="lang" value="zh">
             <div class="form-group">
                 <label for="html_file"><b data-i18n="html2pdf.chooseFile">1. 选择 HTML 文件:</b></label>
@@ -173,15 +172,107 @@
 </div>
 
 <script>
-    // 提交后禁用按钮，避免转换期间重复点击
-    function disableSubmit(form) {
-        var btn = form.querySelector('button[type="submit"]');
-        if (btn) {
-            btn.disabled = true;
-            btn.textContent = window.I18n ? window.I18n.t('html2pdf.converting') : '转换中…';
+    (function () {
+        var form = document.querySelector('form[action="/html2pdf"]');
+        if (!form) {
+            return;
         }
-        return true;
-    }
+        var button = form.querySelector('button[type="submit"]');
+        var defaultButtonText = button ? button.textContent : '';
+        var busy = false;
+
+        // 切换转换中的按钮状态，完成后恢复可用与原文案
+        function setBusy(isBusy) {
+            busy = isBusy;
+            if (!button) {
+                return;
+            }
+            button.disabled = isBusy;
+            if (isBusy) {
+                button.textContent = window.I18n ? window.I18n.t('html2pdf.converting') : '转换中…';
+            } else {
+                button.textContent = window.I18n ? window.I18n.t('html2pdf.submit') : defaultButtonText;
+            }
+        }
+
+        // 在表单上方显示错误提示
+        function showError(message) {
+            var content = form.parentNode;
+            var old = content.querySelector('.alert-error');
+            if (old) {
+                old.parentNode.removeChild(old);
+            }
+            var alert = document.createElement('div');
+            alert.className = 'alert alert-error';
+            alert.setAttribute('role', 'alert');
+            alert.textContent = message;
+            content.insertBefore(alert, form);
+        }
+
+        // 从服务端错误页中提取错误提示文本
+        function extractError(html, fallback) {
+            try {
+                var doc = new DOMParser().parseFromString(html, 'text/html');
+                var alert = doc.querySelector('.alert-error');
+                var text = alert ? alert.textContent.trim() : '';
+                return text || fallback;
+            } catch (e) {
+                return fallback;
+            }
+        }
+
+        // 从 Content-Disposition 响应头解析下载文件名
+        function filenameFromHeader(header) {
+            var match = /filename="?([^";]+)"?/i.exec(header || '');
+            return match ? match[1] : 'converted_document.pdf';
+        }
+
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (busy) {
+                return;
+            }
+            setBusy(true);
+            var previousError = form.parentNode.querySelector('.alert-error');
+            if (previousError) {
+                previousError.parentNode.removeChild(previousError);
+            }
+
+            fetch(form.getAttribute('action'), {
+                method: 'POST',
+                headers: window.I18n ? {'X-Lang': window.I18n.getLang()} : {},
+                body: new FormData(form)
+            }).then(function (response) {
+                if (!response.ok) {
+                    return response.text().then(function (html) {
+                        throw new Error(extractError(html, ''));
+                    });
+                }
+                var filename = filenameFromHeader(response.headers.get('Content-Disposition'));
+                return response.blob().then(function (blob) {
+                    var url = URL.createObjectURL(blob);
+                    var anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = filename;
+                    document.body.appendChild(anchor);
+                    anchor.click();
+                    anchor.remove();
+                    window.setTimeout(function () {
+                        URL.revokeObjectURL(url);
+                    }, 10000);
+                });
+            }).catch(function (err) {
+                if (err instanceof TypeError) {
+                    showError(window.I18n ? window.I18n.t('html2pdf.error.network') : '网络错误，请稍后重试');
+                    return;
+                }
+                var fallback = window.I18n ? window.I18n.t('html2pdf.error.failed') : '转换失败';
+                showError((err && err.message) || fallback);
+            }).then(function () {
+                setBusy(false);
+            });
+        });
+    })();
 </script>
 
 <!-- 统计代码 -->
