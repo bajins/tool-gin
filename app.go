@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"tool-gin/ocr"
 	"tool-gin/reptile"
 
 	"github.com/gin-contrib/static"
@@ -99,6 +100,12 @@ func newRouter() *gin.Engine {
 	router.POST("/getXshellUrl", GetNetSarangDownloadUrl)
 	router.GET("/nginx-format", NginxFormatIndex)
 	router.POST("/nginx-format", NginxFormat)
+	router.GET("/wp", HTMLToPDFIndex)
+	router.POST("/wp", HTMLToPDF)
+	router.POST("/generate-pdf", GeneratePDF)
+	router.GET("/ocr", OCRIndex)
+	router.POST("/ocr", OCR)
+	router.GET("/markdown", MarkdownIndex)
 	router.Any("/navicat", GetNavicatDownloadUrl)
 	router.GET("/svp", GetSvp)
 	router.GET("/svp/:id", GetSvp)
@@ -111,6 +118,10 @@ func run() {
 	ctx := context.Background()
 	reptile.StartSvpTasks(ctx)
 	reptile.StartNetsarangTasks(ctx)
+	// 启动时补齐缺失的 OCR 模型与动态库（PaddleOCR / DdddOCR），失败不阻止服务启动
+	if err := ocr.EnsureAssets(ctx); err != nil {
+		log.Println("OCR 模型准备失败:", err)
+	}
 
 	router := newRouter()
 	if err := router.Run(Port()); err != nil {

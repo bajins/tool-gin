@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="本网页提供开发相关工具">
+    <meta name="description" content="本网页提供开发相关工具" data-i18n-content="nginx.description">
     <meta name="keywords" content="NGINX,conf,js,生成,格式化"/>
-    <title>NGINX配置格式化</title>
+    <title data-i18n="nginx.title">NGINX配置格式化</title>
     <link rel="shortcut icon" type="image/x-icon" href="/static/images/nginx.ico"/>
     <!-- <link rel="stylesheet" href="https://fonts.lug.ustc.edu.cn/css?family=Raleway:200" /> -->
     <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Raleway:200"/>
@@ -15,6 +15,7 @@
 
     <script type="text/javascript" src="/static/js/jquery-3.4.1.min.js"></script>
     <script type="text/javascript" src="/static/js/layer/layer.js"></script>
+    <script type="text/javascript" src="/static/js/i18n.js"></script>
     <script type="text/javascript" src="/static/js/nginxbeautifier.js"></script>
     <script type="module" src="/static/js/index.js"></script>
     <script type="text/javascript" src="/static/js/detection.js"></script>
@@ -53,31 +54,31 @@
     </style>
 </head>
 
-<body>
+<body data-page="nginx-format">
 <div class="main">
     <div class="header">
-        <h1>NGINX配置格式化</h1>
-        <h2>支持NGINX的配置格式化</h2>
+        <h1 data-i18n="nginx.h1">NGINX配置格式化</h1>
+        <h2 data-i18n="nginx.h2">支持NGINX的配置格式化</h2>
     </div>
     <div class="content">
         <form class="pure-form pure-form-stacked">
             <div class="pure-u-1 content-top">
                 <input type="radio" value="online" name="beautification"
-                       onclick="beautificationClick(this)"><b>在线</b></input>
+                       onclick="beautificationClick(this)"><b data-i18n="nginx.online">在线</b></input>
 
                 <input type="radio" value="offline" name="beautification" checked="checked"
-                       onclick="beautificationClick(this)"><b>离线</b></input>
+                       onclick="beautificationClick(this)"><b data-i18n="nginx.offline">离线</b></input>
 
                 <a class="pure-button pure-button-primary submit-button" onclick="beautifyCode()"
-                   onclick="beautificationClick(this)">格式化</a>
+                   onclick="beautificationClick(this)" data-i18n="nginx.format">格式化</a>
             </div>
             <div id="indent-way" class="pure-u-1 content-top">
-                <p><b>缩进值:</b></p>
+                <p><b data-i18n="nginx.indentValue">缩进值:</b></p>
                 <select class="pure-input-1-5" id="indent-code">
-                    <option value="space" selected>空格</option>
+                    <option value="space" selected data-i18n="nginx.space">空格</option>
                     <option value="tab">Tab</option>
                 </select>
-                <p><b>缩进方式:</b></p>
+                <p><b data-i18n="nginx.indentStyle">缩进方式:</b></p>
                 <button id="indentWay1" type='button' class="pure-button" onclick="indentWayButton(this)">Server
                     {<br/>&nbsp;
                 </button>
@@ -89,16 +90,16 @@
             </div>
             <legend></legend>
             <div class="pure-u-1">
-                <label for="text-code"><b>配置代码:</b></label>
+                <label for="text-code"><b data-i18n="nginx.configCode">配置代码:</b></label>
                 <textarea id="text-code"></textarea>
             </div>
         </form>
     </div>
     <div class="pure-g footer">
-        <div class="pure-u-1-2 legal-license">
-            This site is built with using <a href="https://www.purecss.cn" target="_black">Pure</a> v1.0.1
+        <div class="pure-u-1-2 legal-license" data-i18n-html="common.footerLicense">
+            This site is built with using <a href="https://www.purecss.cn" target="_black">Pure</a> v3.1.0
         </div>
-        <div class="pure-u-1-2 legal-copyright">
+        <div class="pure-u-1-2 legal-copyright" data-i18n-html="common.footerCopyright">
             本网页所有代码版权归 <a href="https://www.bajins.com" target="_black">bajins.com</a> 所有。
             <span class="version"></span>
         </div>

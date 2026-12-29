@@ -73,7 +73,7 @@ h4 {
 }
 
 a {
-    color: #3b8bba;
+    color: #2a6a88;
     text-decoration: none
 }
 
@@ -132,7 +132,7 @@ code {
 }
 
 .button-secondary {
-    background: rgb(66, 184, 221);
+    background: #1f7a96;
 }
 
 .button-xsmall {
@@ -211,6 +211,39 @@ tbody tr:nth-child(odd) {
     background: #fff;
     letter-spacing: .05em;
     flex: 0 0 auto;
+    position: relative;
+}
+
+.lang-switch {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 10;
+}
+
+.lang-switch-button {
+    padding: .35em .8em;
+    border: 1px solid #d6d6d6;
+    border-radius: 999px;
+    background: #f7f7f7;
+    color: #444;
+    font-size: 80%;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.lang-switch-button:hover,
+.lang-switch-button:focus {
+    background: #eee;
+    color: #222;
+}
+
+@media screen and (max-width: 35.5em) {
+    .lang-switch {
+        position: static;
+        margin-top: .5em;
+        text-align: center;
+    }
 }
 
 .header h1 {
@@ -240,10 +273,14 @@ tbody tr:nth-child(odd) {
 .footer {
     border-top: 1px solid #eee;
     padding: 1.1429em;
-    color: #777;
+    color: #595959;
     background: #fafafa;
     text-align: center;
     line-height: 1.6;
+}
+
+.footer a {
+    color: #2a6a88;
 }
 
 .legal-license {

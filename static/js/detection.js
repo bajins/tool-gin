@@ -13,8 +13,9 @@
 $(function () {
     let area_width = "500px";
     if (IEVersion() != -1) {
+        const message = (window.I18n && window.I18n.t('common.ieUnsupported')) || '不支持IE，请使用其他浏览器';
         const html = `<div style="font-weight:bold;text-align: center;padding: 20px;font-size: 200%">
-                        不支持IE，请使用其他浏览器
+                        ${message}
                     </div>`;
         //自定页
         layer.open({

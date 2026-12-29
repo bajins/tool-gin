@@ -14,15 +14,28 @@ import http from "./utils/http.js";
 import array from "./utils/array.js";
 import string from "./utils/string.js";
 
+const I18n = window.I18n;
+
+/**
+ * 获取当前语言的翻译文案。
+ *
+ * @param key 翻译 key
+ * @param params 可选的占位参数
+ */
+function t(key, params) {
+    return I18n.t(key, params);
+}
+
 
 /**
  * 统一展示 Ajax 失败信息
  * Moba 分支使用 responseType=BLOB，非 2xx 时 xhr.response 为 Blob，需用 FileReader 读取其中的 JSON 消息
  *
  * @param xhr XMLHttpRequest 对象
- * @param fallback 无法解析服务端消息时显示的兜底文案
+ * @param fallbackKey 无法解析服务端消息时显示的兜底文案 key
  */
-function showAjaxError(xhr, fallback) {
+function showAjaxError(xhr, fallbackKey) {
+    const fallback = t(fallbackKey);
     const show = (msg) => layer.msg(msg || fallback, {icon: 5});
     const response = xhr.response;
     if (response instanceof Blob) {
@@ -76,7 +89,7 @@ window.selectCompany = function selectCompany() {
 <option value="Xlpd">Xlpd</option>
 <option value="Xftp">Xftp</option>
 <option value="Xshell Plus" selected>Xshell Plus</option>`);
-        $("#version-label").text("版本:");
+        $("#version-label").text(t("index.version"));
         $("#version").empty().append(`<option value="7" selected>7</option>
 <option value="6">6</option>
 <option value="5">5</option>
@@ -89,7 +102,7 @@ window.selectCompany = function selectCompany() {
         //为Select追加一个Option(下拉项)
         $("#app").append('<option value="MobaXterm" selected>MobaXterm</option>');
 
-        $("#version-label").text("版本:");
+        $("#version-label").text(t("index.version"));
         $("#version").empty().append(`<option value="21.0" selected>21.0</option>
 <option value="20.0">20.0</option>
 <option value="12.4">12.4</option>
@@ -116,7 +129,7 @@ window.selectCompany = function selectCompany() {
         //为Select追加一个Option(下拉项)
         $("#app").empty().append('<option value="Registry Workshop" selected>Registry Workshop</option>');
 
-        $("#version-label").text("许可证数量:");
+        $("#version-label").text(t("index.licenseCount"));
         $("#version").empty().append(`<option value="10">10</option>
 <option value="9">9</option>
 <option value="8">8</option>
@@ -158,7 +171,7 @@ window.getKey = function getKey() {
                 log.info(result);
             },
             error: (xhr, status, error) => {
-                showAjaxError(xhr, "获取key失败");
+                showAjaxError(xhr, "index.keyFailed");
             }
         });
     } else {
@@ -172,13 +185,13 @@ window.getKey = function getKey() {
                 let appName = $("#app").find("option:selected").text();
                 log.info(JSON.stringify(result));
                 if (result.code == 200) {
-                    let html = `<div style='padding:5%;'><p><b>产品：</b>${appName}</p><hr />`;
+                    let html = `<div style='padding:5%;'><p><b>${t('index.popupProduct')}</b>${appName}</p><hr />`;
                     if (company == "torchsoft") {
-                        html = `${html}<p><b>许可证数量：</b>${version}</p><hr />`;
+                        html = `${html}<p><b>${t('index.popupLicenseCount')}</b>${version}</p><hr />`;
                     } else {
-                        html = `${html}<p><b>版本：</b>${version}</p><hr />`;
+                        html = `${html}<p><b>${t('index.popupVersion')}</b>${version}</p><hr />`;
                     }
-                    html = `${html}<p><b>key：</b>
+                    html = `${html}<p><b>${t('index.popupKey')}</b>
                                 <pre style='background: black;color:#66FF66;padding:5%;'>${result.data.key}</pre>
                             </p><hr /></div>`;
 
@@ -204,7 +217,7 @@ window.getKey = function getKey() {
                     layer.msg(result.message, {icon: 5});
                 }
             },
-            error: (xhr) => showAjaxError(xhr, "获取key失败")
+            error: (xhr) => showAjaxError(xhr, "index.keyFailed")
         })
     }
 }
@@ -215,14 +228,14 @@ window.netSarangDownload = function netSarangDownload() {
     let company = $("#company").val();
     if (company != "netsarang") {
         //提示层
-        layer.msg("只提供NetSarang的产品最新版本下载", {icon: 5});
+        layer.msg(t("index.latestOnly"), {icon: 5});
         return;
     }
     let app = $("#app").val();
     let version = $("#version").val();
     if (version != "latest") {
         //提示层
-        layer.msg("只提供NetSarang的产品最新版本下载", {icon: 5});
+        layer.msg(t("index.latestOnly"), {icon: 5});
         return;
     }
     //加载层,0代表加载的风格，支持0-2,0.5透明度的白色背景
@@ -238,7 +251,7 @@ window.netSarangDownload = function netSarangDownload() {
             let appName = $("#app").find("option:selected").text();
             if (result.code == 200) {
                 let html = `<div style='padding:5%;text-align:center;word-wrap:break-word;'>
-                                <p><b>${appName} 下载地址：</b></p>
+                                <p><b>${t('index.popupDownloadUrl', {app: appName})}</b></p>
                                 <p><a href='${result.data.url}' target='_blank'>${result.data.url}</a></p>
                             </div>`;
                 //自定页
@@ -262,7 +275,7 @@ window.netSarangDownload = function netSarangDownload() {
         },
         error: (xhr) => {
             layer.close(index);
-            showAjaxError(xhr, "获取下载地址失败");
+            showAjaxError(xhr, "index.downloadFailed");
         }
     })
 }
@@ -306,7 +319,7 @@ window.beautifyCode = function beautifyCode() {
     let beautification = $("input[name='beautification']:checked").val();
     let code = $("#text-code").val();
     if (util.isEmpty(code)) {
-        layer.msg("请输入配置代码！");
+        layer.msg(t("nginx.enterCode"));
         return;
     }
     if ("online" == beautification) {
@@ -314,7 +327,7 @@ window.beautifyCode = function beautifyCode() {
     } else if ("offline" == beautification) {
         let indentation = $(".pure-button-active").attr("id");
         if (util.isEmpty(indentation)) {
-            layer.msg("请选择缩进方式！");
+            layer.msg(t("nginx.selectIndent"));
             return;
         }
         let indentCode = $("#indent-code").val();
@@ -349,7 +362,7 @@ function onlineBeautifier(code) {
                 layer.msg(result.message, {icon: 5});
             }
         },
-        error: (xhr) => showAjaxError(xhr, "格式化失败")
+        error: (xhr) => showAjaxError(xhr, "nginx.formatFailed")
     })
 }
 
@@ -370,7 +383,7 @@ function activateBeautifierListener(contents, indentCode, indentation) {
     INDENTATION = indentCode;
     // 缩进方式
     if (util.isEmpty(contents)) {
-        layer.msg("请输入配置代码！");
+        layer.msg(t("nginx.enterCode"));
         return;
     }
     modifyOptions({INDENTATION});
@@ -426,3 +439,12 @@ function beautifySuccess(contents) {
         content: html
     });
 }
+
+// 语言切换后刷新当前公司对应的版本/许可证数量标签
+document.addEventListener('i18n:change', function () {
+    const company = $("#company").val();
+    if (!company) {
+        return;
+    }
+    $("#version-label").text(company === "torchsoft" ? t("index.licenseCount") : t("index.version"));
+});

@@ -115,6 +115,10 @@ const ajax = (settings = {}) => {
     if (!config.headers || !config.headers["Content-Type"]) {
         throw new TypeError("ajax请求：Content-Type参数不正确");
     }
+    // 附带当前界面语言，供后端返回对应语言的提示文案
+    if (window.I18n && typeof window.I18n.getLang === 'function' && !config.headers["X-Lang"]) {
+        config.headers["X-Lang"] = window.I18n.getLang();
+    }
     // 创建XMLHttpRequest请求对象
     let xhr = new XMLHttpRequest();
 

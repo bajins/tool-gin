@@ -4,20 +4,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="本网页提供Xshell和Xftp激活秘钥">
+    <meta name="description" content="本网页提供Xshell和Xftp激活秘钥" data-i18n-content="index.description">
     <meta name="keywords"
           content="Xshell,Xftp,Xftp,Xshell Plus,Xmanager Power Suite各版本激活,Xshell,Xshell5下载,Xshell5官网下载,Xshell免费版,Xshell个人版,Xftp,Xftp免费版下载,Xshell免费版下载,NetSarang"/>
-    <title>Shell激活</title>
+    <title data-i18n="index.title">Shell激活</title>
     <link rel="shortcut icon" type="image/x-icon" href="/static/images/favicon.ico"/>
     <!-- <link rel="stylesheet" href="https://fonts.lug.ustc.edu.cn/css?family=Raleway:200" /> -->
     <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Raleway:200"/>
-    <!-- https://unpkg.com/browse/purecss@2.0.5/build/ -->
+    <!-- https://unpkg.com/browse/purecss@3.1.0/build/ -->
     <link rel="stylesheet" href="/static/css/pure-min.css"/>
     <link rel="stylesheet" href="/static/css/grids-responsive-min.css"/>
     <link rel="stylesheet" href="/static/css/common.css"/>
 
     <script type="text/javascript" src="/static/js/jquery-3.4.1.min.js"></script>
     <script type="text/javascript" src="/static/js/layer/layer.js"></script>
+    <script type="text/javascript" src="/static/js/i18n.js"></script>
     <script type="module" src="/static/js/index.js"></script>
     <script type="text/javascript" src="/static/js/detection.js"></script>
 
@@ -75,21 +76,23 @@
     </style>
 </head>
 
-<body>
+<body data-page="index">
 <div class="main">
     <div class="header">
-        <h1>Xshell / Xftp 激活下载</h1>
-        <h2>支持Xshell、Xftp、Xshell Plus、Xmanager Power Suite各版本激活下载</h2>
+        <h1 data-i18n="index.h1">Xshell / Xftp 激活下载</h1>
+        <h2 data-i18n="index.h2">支持Xshell、Xftp、Xshell Plus、Xmanager Power Suite各版本激活下载</h2>
     </div>
     <div class="content">
         <p>
             <a target="_blank" href="/nginx-format" style="margin-right: 20px">nginx-format</a>
             <a target="_blank" href="/navicat" style="margin-right: 20px">navicat</a>
-            <a target="_blank" href="/wp">HTML to PDF</a>
+            <a target="_blank" href="/wp" style="margin-right: 20px">HTML to PDF</a>
+            <a target="_blank" href="/ocr" style="margin-right: 20px" data-i18n="index.nav.ocr">OCR 文字识别</a>
+            <a target="_blank" href="/markdown" style="margin-right: 20px" data-i18n="index.nav.markdown">Markdown 编辑器</a>
         </p>
         <br/>
         <p>
-            <b>官方网址：</b>
+            <b data-i18n="index.officialSites">官方网址：</b>
             <br/>
             <a target="_blank" href="https://www.netsarang.com/zh/all-downloads">
                 https://www.netsarang.com/zh/all-downloads
@@ -99,11 +102,11 @@
                 https://www.xshell.com/zh/free-for-home-school
             </a>
         </p>
-        <h2>注意：</h2>
-        <strong>安装新版本之前请把老版本先卸载！！！</strong>
+        <h2 data-i18n="index.note">注意：</h2>
+        <strong data-i18n="index.uninstallWarning">安装新版本之前请把老版本先卸载！！！</strong>
         <!-- <p>清除注册表信息：在cmd中执行<code>REG DELETE HKCU\Software\NetSarang /f</code></p> -->
 
-        <h3>屏蔽版本升级方式一：</h3>
+        <h3 data-i18n="index.blockUpgrade1">屏蔽版本升级方式一：</h3>
         <!-- <p>把以下地址加入<code>C:\Windows\System32\drivers\etc\hosts</code>进行屏蔽</p> -->
         <div class="pre-div">
             <pre>
@@ -114,8 +117,8 @@
 127.0.0.1 sales.netsarang.com
 </pre>
         </div>
-        <h3>屏蔽版本升级方式二：</h3>
-        <p>把以下几行保存到文件<code>reg.ini</code>，然后在cmd中执行<code>REGINI reg.ini</code></p>
+        <h3 data-i18n="index.blockUpgrade2">屏蔽版本升级方式二：</h3>
+        <p data-i18n-html="index.regIniTip">把以下几行保存到文件<code>reg.ini</code>，然后在cmd中执行<code>REGINI reg.ini</code></p>
         <div class="pre-div">
             <pre>
 HKEY_CURRENT_USER\Software\NetSarang\Xshell\6\LiveUpdate [19]
@@ -126,13 +129,13 @@ HKEY_CURRENT_USER\Software\NetSarang\Xlpd\6\LiveUpdate [19]
         </div>
         <form class="pure-form pure-form-stacked">
             <fieldset>
-                <label for="company"><b>公司:</b></label>
+                <label for="company"><b data-i18n="index.company">公司:</b></label>
                 <select class="pure-input-1" id="company" onchange="selectCompany()">
                     <option value="netsarang" selected>NetSarang</option>
                     <option value="mobatek">Mobatek</option>
                     <option value="torchsoft">torchsoft</option>
                 </select>
-                <label for="app"><b>产品:</b></label>
+                <label for="app"><b data-i18n="index.product">产品:</b></label>
                 <select class="pure-input-1" id="app">
                     <option value="powersuite">Xmanager Power Suite</option>
                     <option value="xmanager">Xmanager</option>
@@ -141,27 +144,27 @@ HKEY_CURRENT_USER\Software\NetSarang\Xlpd\6\LiveUpdate [19]
                     <option value="xftp">Xftp</option>
                     <option value="xshellplus" selected>Xshell Plus</option>
                 </select>
-                <label for="version"><b id="version-label">版本:</b></label>
+                <label for="version"><b id="version-label" data-i18n="index.version">版本:</b></label>
                 <select class="pure-input-1" id="version">
                     <option value="latest" selected>latest</option>
                 </select>
                 <a class="pure-button pure-button-primary pure-input-1 pure-input-rounded submit-button"
-                   onclick="getKey()">
+                   onclick="getKey()" data-i18n="index.getKey">
                     点击获取秘钥
                 </a>
                 <br/>
                 <br/>
                 <a id="netSarangDownloadBtn"
                    class="button-secondary pure-button pure-input-rounded pure-u-1 a-active"
-                   onclick="netSarangDownload()">点击获取下载链接</a>
+                   onclick="netSarangDownload()" data-i18n="index.getDownload">点击获取下载链接</a>
             </fieldset>
         </form>
     </div>
     <div class="pure-g footer">
-        <div class="pure-u-1-2 u-sm-1-2 legal-license">
-            This site is built with using <a href="https://github.com/pure-css/pure" target="_black">Pure</a> v2.0.3
+        <div class="pure-u-1-2 u-sm-1-2 legal-license" data-i18n-html="index.footerLicense">
+            This site is built with using <a href="https://github.com/pure-css/pure" target="_black">Pure</a> v3.1.0
         </div>
-        <div class="pure-u-1-2 u-sm-1-2 legal-copyright">
+        <div class="pure-u-1-2 u-sm-1-2 legal-copyright" data-i18n-html="common.footerCopyright">
             本网页所有代码版权归 <a href="https://www.bajins.com" target="_black">bajins.com</a> 所有。
             <span class="version"></span>
         </div>

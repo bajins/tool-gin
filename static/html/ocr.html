@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="上传图片，识别其中的中英文文字并标注位置" data-i18n-content="ocr.description">
+    <meta name="keywords" content="OCR,文字识别,图片,中英文"/>
+    <title data-i18n="ocr.title">OCR 文字识别</title>
+    <link rel="shortcut icon" type="image/x-icon" href="/static/images/favicon.ico"/>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Raleway:200"/>
+    <link rel="stylesheet" href="/static/css/pure-min.css"/>
+    <link rel="stylesheet" href="/static/css/common.css"/>
+
+    <script type="text/javascript" src="/static/js/jquery-3.4.1.min.js"></script>
+    <script type="text/javascript" src="/static/js/layer/layer.js"></script>
+    <script type="text/javascript" src="/static/js/i18n.js"></script>
+    <script type="module" src="/static/js/index.js"></script>
+    <script type="text/javascript" src="/static/js/detection.js"></script>
+
+    <style>
+        [hidden] {
+            display: none !important;
+        }
+
+        .content {
+            line-height: 1.6;
+        }
+
+        .form-group {
+            margin-bottom: 16px;
+        }
+
+        .field-hint {
+            margin-top: 6px;
+            font-size: 90%;
+            color: #666;
+        }
+
+        .file-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-top: 8px;
+        }
+
+        .file-source {
+            margin-top: 0;
+        }
+
+        .alert {
+            padding: 12px 16px;
+            border-radius: 4px;
+            margin-bottom: 16px;
+        }
+
+        .alert-error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .alert-success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .submit-button {
+            margin-top: 10px;
+        }
+
+        .preview-container {
+            position: relative;
+            display: inline-block;
+            max-width: 100%;
+            margin-top: 16px;
+            line-height: 0;
+        }
+
+        .preview-container img {
+            display: block;
+            max-width: 100%;
+            height: auto;
+        }
+
+        .detected-box {
+            position: absolute;
+            border: 2px solid #d9534f;
+            box-sizing: border-box;
+            pointer-events: none;
+        }
+
+        .result-section {
+            margin-top: 24px;
+        }
+
+        .result-section h3 {
+            margin-bottom: 12px;
+        }
+
+        .result-section h4 {
+            margin: 16px 0 8px;
+        }
+
+        .result-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .copy-hint {
+            font-size: 90%;
+            color: #3c763d;
+        }
+
+        .copy-hint.copy-error {
+            color: #a94442;
+        }
+
+        .result-text {
+            display: block;
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 140px;
+            padding: 8px;
+            margin-top: 6px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            background-color: #fafafa;
+            color: #333;
+            font-family: inherit;
+            font-size: 100%;
+            line-height: 1.6;
+            resize: vertical;
+        }
+
+        .item-list {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .item-list li {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 8px 0;
+            border-bottom: 1px solid #eee;
+            line-height: 1.6;
+        }
+
+        .item-index {
+            flex: 0 0 auto;
+            min-width: 2em;
+            color: #666;
+        }
+
+        .item-text {
+            flex: 1 1 200px;
+            color: #333;
+        }
+
+        .item-score {
+            flex: 0 0 auto;
+            font-size: 90%;
+            color: #666;
+            white-space: nowrap;
+        }
+
+        .item-list .empty-item {
+            color: #666;
+        }
+
+        .version {
+            border-left: 1px solid #d6d6d6;
+            padding-left: 8px;
+            margin-left: 5px;
+        }
+
+        @media (max-width: 35.5em) {
+            .header h1 {
+                font-size: 220%;
+            }
+
+            .item-list li {
+                flex-direction: column;
+                gap: 2px;
+            }
+
+            .item-score {
+                white-space: normal;
+            }
+        }
+    </style>
+</head>
+
+<body data-page="ocr">
+<div class="main">
+    <div class="header">
+        <h1 data-i18n="ocr.h1">OCR 文字识别</h1>
+        <h2 data-i18n="ocr.h2">支持 PaddleOCR 通用文字识别与 DdddOCR 验证码识别、文本区域检测</h2>
+    </div>
+    <div class="content">
+        <div id="ocr-error" class="alert alert-error" role="alert" hidden></div>
+
+        <form id="ocr-form" class="pure-form pure-form-stacked" method="post" action="/ocr"
+              enctype="multipart/form-data">
+            <div class="form-group">
+                <label for="engine"><b data-i18n="ocr.engine">1. 识别引擎:</b></label>
+                <select class="pure-input-1" id="engine" name="engine">
+                    <option value="paddle" selected data-i18n="ocr.engine.paddle">PaddleOCR 通用文字识别</option>
+                    <option value="ddddocr-captcha" data-i18n="ocr.engine.ddddocrCaptcha">DdddOCR 验证码识别</option>
+                    <option value="ddddocr-detect" data-i18n="ocr.engine.ddddocrDetect">DdddOCR 文本区域检测</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="image"><b data-i18n="ocr.image">2. 选择或粘贴图片:</b></label>
+                <input class="pure-input-1" type="file" id="image" name="image"
+                       accept="image/png,image/jpeg,image/bmp,image/webp,image/gif">
+                <p class="field-hint" data-i18n="ocr.imageHint">支持 JPG、PNG、BMP、WEBP 格式，最大 20MB；可直接按 Ctrl+V 粘贴剪贴板图片</p>
+                <div class="file-actions">
+                    <button id="paste-button" class="pure-button" type="button" data-i18n="ocr.paste">粘贴图片</button>
+                    <span id="file-source" class="field-hint file-source" role="status" aria-live="polite"
+                          hidden></span>
+                </div>
+            </div>
+
+            <button id="submit-button" class="pure-button pure-button-primary pure-input-rounded submit-button"
+                    type="submit" data-i18n="ocr.submit">
+                开始识别
+            </button>
+        </form>
+
+        <div id="preview-container" class="preview-container" hidden>
+            <img id="preview-image" alt="待识别图片预览" data-i18n-alt="ocr.previewAlt">
+        </div>
+
+        <section id="result-section" class="result-section" hidden>
+            <h3 data-i18n="ocr.resultTitle">识别结果</h3>
+            <div id="ocr-status" class="alert alert-success" role="status" aria-live="polite" hidden></div>
+
+            <div class="result-actions">
+                <button id="copy-button" class="pure-button" type="button" data-i18n="ocr.copy">复制文本</button>
+                <span id="copy-hint" class="copy-hint" role="status" aria-live="polite" hidden></span>
+            </div>
+
+            <label for="result-text" data-i18n="ocr.resultLabel">识别结果:</label>
+            <textarea id="result-text" class="result-text" rows="6" readonly></textarea>
+
+            <h4 data-i18n="ocr.itemDetails">文本块明细</h4>
+            <ol id="item-list" class="item-list"></ol>
+        </section>
+    </div>
+    <div class="pure-g footer">
+        <div class="pure-u-1-2 legal-license" data-i18n-html="common.footerLicense">
+            This site is built with using <a href="https://www.purecss.cn" target="_black">Pure</a> v3.1.0
+        </div>
+        <div class="pure-u-1-2 legal-copyright" data-i18n-html="common.footerCopyright">
+            本网页所有代码版权归 <a href="https://www.bajins.com" target="_black">bajins.com</a> 所有。
+            <span class="version"></span>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        'use strict';
+
+        var I18n = window.I18n;
+
+        /**
+         * 获取当前语言的翻译文案。
+         * key 为字典键名；params 为可选的占位参数。
+         */
+        function t(key, params) {
+            return I18n.t(key, params);
+        }
+
+        var form = document.getElementById('ocr-form');
+        var engineSelect = document.getElementById('engine');
+        var imageInput = document.getElementById('image');
+        var pasteButton = document.getElementById('paste-button');
+        var fileSource = document.getElementById('file-source');
+        var submitButton = document.getElementById('submit-button');
+        var errorBox = document.getElementById('ocr-error');
+        var statusBox = document.getElementById('ocr-status');
+        var previewContainer = document.getElementById('preview-container');
+        var previewImage = document.getElementById('preview-image');
+        var resultSection = document.getElementById('result-section');
+        var resultText = document.getElementById('result-text');
+        var itemList = document.getElementById('item-list');
+        var copyButton = document.getElementById('copy-button');
+        var copyHint = document.getElementById('copy-hint');
+
+        // 当前预览图的 Object URL，更换图片时需释放，避免内存泄漏
+        var previewUrl = null;
+        // 当前待识别的图片文件，来源为文件选择或剪贴板粘贴
+        var selectedFile = null;
+        // 当前图片的来源标识（selected / pasted），用于切换语言时重绘来源文案
+        var fileSourceKey = null;
+        // 复制提示的自动隐藏定时器与最近一次提示的文案 key
+        var copyHintTimer = null;
+        var lastCopyHint = null;
+        // 本次提交使用的识别引擎，决定结果文案与空文本条目的展示方式
+        var currentEngine = 'paddle';
+        // 最近一次成功渲染的结果数据与展示状态，切换语言时用于重绘
+        var lastResultData = null;
+        var hasResult = false;
+        // 最近一次错误状态：{key, params} 可随语言切换重译，{text} 为服务端原文
+        var lastError = null;
+        // 是否正在提交识别请求
+        var submitting = false;
+
+        /**
+         * 展示错误状态并记录，便于语言切换时重译本地错误。
+         *
+         * @param state 错误状态对象，包含 key/params 或 text
+         */
+        function showErrorState(state) {
+            lastError = state;
+            errorBox.textContent = state.key ? t(state.key, state.params) : state.text;
+            errorBox.hidden = false;
+        }
+
+        /**
+         * 展示本地错误提示（使用字典 key）。
+         *
+         * @param key 翻译 key
+         * @param params 可选的占位参数
+         */
+        function showErrorKey(key, params) {
+            showErrorState({key: key, params: params || null});
+        }
+
+        /**
+         * 展示原始错误文案（通常来自服务端）。
+         *
+         * @param message 错误文案
+         */
+        function showError(message) {
+            showErrorState({text: message || t('ocr.error.default')});
+        }
+
+        /**
+         * 隐藏错误提示
+         */
+        function hideError() {
+            errorBox.hidden = true;
+            errorBox.textContent = '';
+            lastError = null;
+        }
+
+        /**
+         * 展示识别结果提示
+         *
+         * @param message 提示文案
+         */
+        function showStatus(message) {
+            statusBox.textContent = message;
+            statusBox.hidden = false;
+        }
+
+        /**
+         * 清除预览图上叠加的所有识别框
+         */
+        function clearBoxes() {
+            var boxes = previewContainer.querySelectorAll('.detected-box');
+            for (var i = 0; i < boxes.length; i++) {
+                boxes[i].parentNode.removeChild(boxes[i]);
+            }
+        }
+
+        /**
+         * 释放旧的预览地址
+         */
+        function revokePreviewUrl() {
+            if (previewUrl) {
+                URL.revokeObjectURL(previewUrl);
+                previewUrl = null;
+            }
+        }
+
+        /**
+         * 清空并隐藏上一次的识别结果与识别框
+         */
+        function resetResult() {
+            if (copyHintTimer) {
+                window.clearTimeout(copyHintTimer);
+                copyHintTimer = null;
+            }
+            lastCopyHint = null;
+            copyHint.hidden = true;
+            copyHint.textContent = '';
+            copyHint.className = 'copy-hint';
+            statusBox.hidden = true;
+            statusBox.textContent = '';
+            resultText.value = '';
+            while (itemList.firstChild) {
+                itemList.removeChild(itemList.firstChild);
+            }
+            clearBoxes();
+            resultSection.hidden = true;
+            hasResult = false;
+            lastResultData = null;
+        }
+
+        /**
+         * 构建单个文本块明细条目
+         *
+         * @param index 文本块序号（从 0 开始）
+         * @param text 文本块内容
+         * @param score 置信度（0~1）
+         * @return 构建好的 li 元素
+         */
+        function createItemElement(index, text, score) {
+            var li = document.createElement('li');
+
+            var indexSpan = document.createElement('span');
+            indexSpan.className = 'item-index';
+            indexSpan.textContent = (index + 1) + '.';
+            li.appendChild(indexSpan);
+
+            var textSpan = document.createElement('span');
+            textSpan.className = 'item-text';
+            var emptyText = currentEngine === 'ddddocr-detect' ? t('ocr.item.region') : t('ocr.item.noText');
+            textSpan.textContent = text || emptyText;
+            li.appendChild(textSpan);
+
+            var scoreSpan = document.createElement('span');
+            scoreSpan.className = 'item-score';
+            var scoreNumber = Number(score);
+            var scoreText = Number.isFinite(scoreNumber) ? Math.round(scoreNumber * 100) + '%' : '-';
+            scoreSpan.textContent = t('ocr.item.score', {score: scoreText});
+            li.appendChild(scoreSpan);
+
+            return li;
+        }
+
+        /**
+         * 按原图尺寸把识别框换算成相对于预览图的百分比并叠加显示
+         *
+         * @param items 文本块数组，每项包含 box: [x1, y1, x2, y2]
+         * @param width 原图宽度，缺失时回退到图片自然宽度
+         * @param height 原图高度，缺失时回退到图片自然高度
+         */
+        function renderBoxes(items, width, height) {
+            clearBoxes();
+            if (!width || !height) {
+                return;
+            }
+            for (var i = 0; i < items.length; i++) {
+                var item = items[i];
+                var box = item && item.box;
+                if (!box || box.length < 4) {
+                    continue;
+                }
+                var x1 = Number(box[0]);
+                var y1 = Number(box[1]);
+                var x2 = Number(box[2]);
+                var y2 = Number(box[3]);
+                if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+                    continue;
+                }
+
+                var detectedBox = document.createElement('div');
+                detectedBox.className = 'detected-box';
+                detectedBox.style.left = (x1 / width * 100) + '%';
+                detectedBox.style.top = (y1 / height * 100) + '%';
+                detectedBox.style.width = ((x2 - x1) / width * 100) + '%';
+                detectedBox.style.height = ((y2 - y1) / height * 100) + '%';
+                previewContainer.appendChild(detectedBox);
+            }
+        }
+
+        /**
+         * 渲染识别结果
+         *
+         * @param data 服务端返回的 data 字段
+         */
+        function renderResult(data) {
+            var text = typeof data.text === 'string' ? data.text : '';
+            var items = Array.isArray(data.items) ? data.items : [];
+
+            resetResult();
+            resultText.value = text;
+
+            if (items.length === 0) {
+                var emptyItem = document.createElement('li');
+                emptyItem.className = 'empty-item';
+                emptyItem.textContent = text ? t('ocr.empty.noDetails') : t('ocr.empty.noText');
+                itemList.appendChild(emptyItem);
+            } else {
+                for (var i = 0; i < items.length; i++) {
+                    var item = items[i] && typeof items[i] === 'object' ? items[i] : {};
+                    var itemText = typeof item.text === 'string' ? item.text : '';
+                    itemList.appendChild(createItemElement(i, itemText, item.score));
+                }
+            }
+
+            // 宽高缺失时回退使用图片自身的自然尺寸
+            var width = Number(data.width) || previewImage.naturalWidth;
+            var height = Number(data.height) || previewImage.naturalHeight;
+            renderBoxes(items, width, height);
+
+            var statusMessage;
+            if (items.length > 0) {
+                statusMessage = currentEngine === 'ddddocr-detect'
+                    ? t('ocr.status.detected', {count: items.length})
+                    : t('ocr.status.blocks', {count: items.length});
+            } else if (text) {
+                statusMessage = t('ocr.status.success');
+            } else {
+                statusMessage = t('ocr.status.noText');
+            }
+            showStatus(statusMessage);
+            resultSection.hidden = false;
+            hasResult = true;
+            lastResultData = data;
+        }
+
+        /**
+         * 安排复制提示自动隐藏
+         */
+        function scheduleCopyHintHide() {
+            if (copyHintTimer) {
+                window.clearTimeout(copyHintTimer);
+            }
+            copyHintTimer = window.setTimeout(function () {
+                copyHint.hidden = true;
+                copyHintTimer = null;
+                lastCopyHint = null;
+            }, 2500);
+        }
+
+        /**
+         * 展示复制结果提示（使用字典 key），切换语言时自动重译
+         *
+         * @param key 提示文案 key
+         * @param isError 是否为失败提示
+         */
+        function showCopyHint(key, isError) {
+            lastCopyHint = {key: key, isError: isError};
+            copyHint.textContent = t(key);
+            copyHint.className = isError ? 'copy-hint copy-error' : 'copy-hint';
+            copyHint.hidden = false;
+            scheduleCopyHintHide();
+        }
+
+        /**
+         * 使用 textarea 选中 + execCommand 回退复制
+         *
+         * @return 是否复制成功
+         */
+        function copyWithFallback() {
+            resultText.focus();
+            resultText.select();
+            if (typeof resultText.setSelectionRange === 'function') {
+                resultText.setSelectionRange(0, resultText.value.length);
+            }
+            try {
+                return document.execCommand('copy');
+            } catch (e) {
+                return false;
+            }
+        }
+
+        /**
+         * 重绘图片来源文案，供语言切换时使用
+         */
+        function renderFileSource() {
+            if (!selectedFile || !fileSourceKey) {
+                fileSource.hidden = true;
+                fileSource.textContent = '';
+                return;
+            }
+            var name = selectedFile.name || t('ocr.source.clipboard');
+            fileSource.textContent = t('ocr.source.' + fileSourceKey) + ': ' + name;
+            fileSource.hidden = false;
+        }
+
+        /**
+         * 应用新的待识别图片并刷新预览，同时清空旧结果
+         *
+         * @param file 图片 File 对象，为空表示清空当前选择
+         * @param sourceKey 图片来源标识（selected / pasted）
+         */
+        function applySelectedFile(file, sourceKey) {
+            hideError();
+            resetResult();
+            revokePreviewUrl();
+
+            selectedFile = file || null;
+            fileSourceKey = selectedFile ? sourceKey : null;
+            if (!selectedFile) {
+                previewImage.removeAttribute('src');
+                previewContainer.hidden = true;
+                renderFileSource();
+                return;
+            }
+
+            previewUrl = URL.createObjectURL(selectedFile);
+            previewImage.src = previewUrl;
+            previewContainer.hidden = false;
+            renderFileSource();
+        }
+
+        /**
+         * 从粘贴事件的剪贴板数据中提取第一张图片文件
+         *
+         * @param clipboardData 粘贴事件的 clipboardData 对象
+         * @return 图片 File 对象，未找到时返回 null
+         */
+        function getImageFromClipboardData(clipboardData) {
+            if (!clipboardData) {
+                return null;
+            }
+            var items = clipboardData.items;
+            if (items && items.length) {
+                for (var i = 0; i < items.length; i++) {
+                    var item = items[i];
+                    if (item.kind === 'file' && item.type && item.type.indexOf('image/') === 0) {
+                        return item.getAsFile();
+                    }
+                }
+            }
+            // 部分浏览器仅通过 files 暴露剪贴板文件
+            var files = clipboardData.files;
+            if (files && files.length) {
+                for (var j = 0; j < files.length; j++) {
+                    if (files[j].type && files[j].type.indexOf('image/') === 0) {
+                        return files[j];
+                    }
+                }
+            }
+            return null;
+        }
+
+        /**
+         * 应用粘贴得到的图片文件，并清空文件输入框中的旧选择
+         *
+         * @param file 剪贴板中的图片 File 对象
+         */
+        function applyPastedFile(file) {
+            if (!file) {
+                return;
+            }
+            // 清空文件输入框，避免原生文件选择与粘贴图片混淆
+            imageInput.value = '';
+            applySelectedFile(file, 'pasted');
+        }
+
+        /**
+         * 通过 Clipboard API 读取剪贴板图片并作为待识别图片
+         */
+        function pasteFromClipboard() {
+            if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+                showErrorKey('ocr.error.pasteUnsupported');
+                return;
+            }
+            navigator.clipboard.read().then(function (clipboardItems) {
+                for (var i = 0; i < clipboardItems.length; i++) {
+                    var item = clipboardItems[i];
+                    var types = item.types || [];
+                    var imageType = null;
+                    for (var j = 0; j < types.length; j++) {
+                        if (types[j].indexOf('image/') === 0) {
+                            imageType = types[j];
+                            break;
+                        }
+                    }
+                    if (imageType) {
+                        return item.getType(imageType).then(function (blob) {
+                            var ext = imageType.split('/')[1].split('+')[0] || 'png';
+                            return new File([blob], 'clipboard.' + ext, {type: imageType});
+                        });
+                    }
+                }
+                return null;
+            }).then(function (file) {
+                if (!file) {
+                    showErrorKey('ocr.error.clipboardEmpty');
+                    return;
+                }
+                applyPastedFile(file);
+            }).catch(function (error) {
+                if (error && error.name === 'NotAllowedError') {
+                    showErrorKey('ocr.error.clipboardPermission');
+                } else {
+                    showErrorKey('ocr.error.clipboardFailed');
+                }
+            });
+        }
+
+        // 选择文件后生成本地预览；更换图片时释放旧地址并清空旧结果
+        imageInput.addEventListener('change', function () {
+            var file = imageInput.files && imageInput.files[0];
+            applySelectedFile(file || null, 'selected');
+        });
+
+        // 页面任意位置按 Ctrl+V 粘贴图片；剪贴板不含图片时保留默认行为
+        document.addEventListener('paste', function (event) {
+            var file = getImageFromClipboardData(event.clipboardData);
+            if (!file) {
+                return;
+            }
+            event.preventDefault();
+            applyPastedFile(file);
+        });
+
+        // 点击粘贴按钮通过 Clipboard API 读取剪贴板图片
+        pasteButton.addEventListener('click', pasteFromClipboard);
+
+        // 拦截表单提交，使用 fetch 上传图片并展示识别结果
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            hideError();
+            resetResult();
+
+            var file = selectedFile;
+            if (!file) {
+                showErrorKey('ocr.error.chooseImage');
+                return;
+            }
+
+            var formData = new FormData();
+            formData.append('engine', engineSelect.value);
+            formData.append('image', file);
+            currentEngine = engineSelect.value;
+
+            submitting = true;
+            submitButton.disabled = true;
+            submitButton.textContent = t('ocr.submitting');
+
+            fetch('/ocr', {
+                method: 'POST',
+                headers: {'X-Lang': I18n.getLang()},
+                body: formData
+            }).then(function (response) {
+                return response.text().then(function (raw) {
+                    var payload = null;
+                    try {
+                        payload = JSON.parse(raw);
+                    } catch (e) {
+                        payload = null;
+                    }
+                    if (!response.ok) {
+                        var httpMessage = payload && typeof payload.message === 'string' && payload.message
+                            ? payload.message
+                            : t('ocr.error.http', {status: response.status});
+                        throw new Error(httpMessage);
+                    }
+                    if (!payload || typeof payload !== 'object') {
+                        throw new Error(t('ocr.error.badResponse'));
+                    }
+                    if (payload.code !== 200) {
+                        var bizMessage = typeof payload.message === 'string' && payload.message
+                            ? payload.message
+                            : t('ocr.error.failed');
+                        throw new Error(bizMessage);
+                    }
+                    renderResult(payload.data || {});
+                });
+            }).catch(function (error) {
+                if (error instanceof TypeError) {
+                    showErrorKey('ocr.error.network');
+                } else {
+                    showError(error && error.message ? error.message : t('ocr.error.default'));
+                }
+            }).finally(function () {
+                submitting = false;
+                submitButton.disabled = false;
+                submitButton.textContent = t('ocr.submit');
+            });
+        });
+
+        // 复制识别全文：优先 Clipboard API，不可用时回退 execCommand
+        copyButton.addEventListener('click', function () {
+            var text = resultText.value;
+            if (!text) {
+                showCopyHint('ocr.copy.empty', true);
+                return;
+            }
+            var onSuccess = function () {
+                showCopyHint('ocr.copy.success', false);
+            };
+            var onFailure = function () {
+                if (copyWithFallback()) {
+                    onSuccess();
+                } else {
+                    showCopyHint('ocr.copy.failed', true);
+                }
+            };
+
+            if (window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(text).then(onSuccess, onFailure);
+            } else {
+                onFailure();
+            }
+        });
+
+        // 语言切换后重绘当前动态内容，静态文案由 I18n 自动翻译
+        document.addEventListener('i18n:change', function () {
+            if (lastError && lastError.key) {
+                errorBox.textContent = t(lastError.key, lastError.params);
+            }
+            renderFileSource();
+            if (hasResult && lastResultData !== null) {
+                renderResult(lastResultData);
+            }
+            submitButton.disabled = submitting;
+            submitButton.textContent = submitting ? t('ocr.submitting') : t('ocr.submit');
+            if (!copyHint.hidden && lastCopyHint) {
+                copyHint.textContent = t(lastCopyHint.key);
+            }
+        });
+    })();
+</script>
+
+<!-- 统计代码 -->
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=UA-130580298-1"></script>
+<script>
+    window.dataLayer = window.dataLayer || [];
+
+    function gtag() {
+        dataLayer.push(arguments);
+    }
+
+    gtag('js', new Date());
+    gtag('config', 'UA-130580298-1');
+</script>
+</body>
+
+</html>

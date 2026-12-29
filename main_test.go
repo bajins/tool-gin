@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"tool-gin/html2pdf"
+	"tool-gin/ocr"
 	"tool-gin/reptile"
 
 	"github.com/gin-gonic/gin"
@@ -392,5 +397,773 @@ func TestNginxFormatPost(t *testing.T) {
 	}
 	if !strings.HasPrefix(resp.Data.Contents, "server {\n    listen 80;") {
 		t.Fatalf("unexpected formatting: %q", resp.Data.Contents)
+	}
+}
+
+// stubHTMLToPDFConvert 用桩函数替换真实转换器，返回恢复函数。
+func stubHTMLToPDFConvert(t *testing.T, fn func(context.Context, string, html2pdf.Options) ([]byte, error)) {
+	t.Helper()
+	old := htmlToPDFConvert
+	htmlToPDFConvert = fn
+	t.Cleanup(func() { htmlToPDFConvert = old })
+}
+
+// newHTMLToPDFUploadRequest 构造 /wp 的 multipart 上传请求。
+// filename 为空且 content 为 nil 时不创建 html_file 字段，用于模拟缺少文件。
+func newHTMLToPDFUploadRequest(t *testing.T, filename string, content []byte, fields map[string]string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if filename != "" || content != nil {
+		fw, err := w.CreateFormFile("html_file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/wp", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return req
+}
+
+func TestHTMLToPDFPage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/wp", nil))
+	assertHTMLPage(t, w)
+	if !strings.Contains(w.Body.String(), `action="/wp"`) {
+		t.Fatalf("page does not post to /wp: %s", w.Body.String())
+	}
+}
+
+func TestHTMLToPDFUploadSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	wantPDF := []byte("%PDF-1.7 fake")
+	htmlContent := []byte("<html><body>你好</body></html>")
+	var gotHTML string
+	var gotOpts html2pdf.Options
+	stubHTMLToPDFConvert(t, func(_ context.Context, html string, opts html2pdf.Options) ([]byte, error) {
+		gotHTML = html
+		gotOpts = opts
+		return wantPDF, nil
+	})
+	r := newRouter()
+	req := newHTMLToPDFUploadRequest(t, "demo.html", htmlContent, map[string]string{
+		"page_size":     "A3",
+		"orientation":   "landscape",
+		"margin_top":    "10",
+		"margin_bottom": "20",
+		"margin_left":   "30",
+		"margin_right":  "40",
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/pdf" {
+		t.Fatalf("content-type = %q", got)
+	}
+	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="converted_document.pdf"` {
+		t.Fatalf("content-disposition = %q", got)
+	}
+	if !bytes.Equal(w.Body.Bytes(), wantPDF) {
+		t.Fatalf("body = %q, want %q", w.Body.Bytes(), wantPDF)
+	}
+	if gotHTML != string(htmlContent) {
+		t.Fatalf("converter html = %q", gotHTML)
+	}
+	wantOpts := html2pdf.Options{
+		PageSize:    "A3",
+		Orientation: "landscape",
+		Margin:      html2pdf.Margin{Top: 10, Bottom: 20, Left: 30, Right: 40},
+	}
+	if gotOpts != wantOpts {
+		t.Fatalf("converter opts = %+v, want %+v", gotOpts, wantOpts)
+	}
+}
+
+func TestHTMLToPDFUploadDefaults(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var gotOpts html2pdf.Options
+	stubHTMLToPDFConvert(t, func(_ context.Context, _ string, opts html2pdf.Options) ([]byte, error) {
+		gotOpts = opts
+		return []byte("%PDF-1.7"), nil
+	})
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newHTMLToPDFUploadRequest(t, "DEMO.HTML", []byte("<p>hi</p>"), nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if gotOpts != html2pdf.DefaultOptions() {
+		t.Fatalf("opts = %+v, want defaults", gotOpts)
+	}
+}
+
+func TestHTMLToPDFUploadErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		filename string
+		content  []byte
+		fields   map[string]string
+		wantText string
+	}{
+		{"should reject missing file", "", nil, nil, "请选择要转换的 HTML 文件"},
+		{"should reject non-html file", "demo.txt", []byte("hi"), nil, "文件类型无效"},
+		{"should reject unknown page size", "demo.html", []byte("<p>hi</p>"), map[string]string{"page_size": "B5"}, "页面大小无效"},
+		{"should reject unknown orientation", "demo.html", []byte("<p>hi</p>"), map[string]string{"orientation": "sideways"}, "页面方向无效"},
+		{"should reject negative margin", "demo.html", []byte("<p>hi</p>"), map[string]string{"margin_top": "-1"}, "边距必须是不小于 0 的数字"},
+		{"should reject invalid utf8", "demo.html", []byte{0xff, 0xfe, 0xfd}, nil, "UTF-8"},
+		{"should reject empty html", "demo.html", []byte("  \n\t"), nil, "HTML 文件内容为空"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
+				t.Fatal("converter must not be called")
+				return nil, nil
+			})
+			r := newRouter()
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, newHTMLToPDFUploadRequest(t, tt.filename, tt.content, tt.fields))
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+			if !strings.Contains(w.Header().Get("Content-Type"), "text/html") {
+				t.Fatalf("content-type = %q", w.Header().Get("Content-Type"))
+			}
+			if !strings.Contains(w.Body.String(), tt.wantText) {
+				t.Fatalf("body does not contain %q: %s", tt.wantText, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestHTMLToPDFUploadConversionFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
+		return nil, errors.New("render exploded")
+	})
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newHTMLToPDFUploadRequest(t, "demo.html", []byte("<p>hi</p>"), nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("content-type = %q", w.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(w.Body.String(), "PDF 转换过程中发生错误") {
+		t.Fatalf("body = %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "render exploded") {
+		t.Fatalf("internal error leaked to page: %s", w.Body.String())
+	}
+}
+
+func TestGeneratePDFSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	wantPDF := []byte("%PDF-1.7 report")
+	var gotHTML string
+	var gotOpts html2pdf.Options
+	stubHTMLToPDFConvert(t, func(_ context.Context, html string, opts html2pdf.Options) ([]byte, error) {
+		gotHTML = html
+		gotOpts = opts
+		return wantPDF, nil
+	})
+	r := newRouter()
+	body := "<h1>Hello</h1><p>这是一个测试</p>"
+	req := httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader(body))
+	req.Header.Set("Content-Type", "text/html")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); got != "application/pdf" {
+		t.Fatalf("content-type = %q", got)
+	}
+	if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="generated_report.pdf"` {
+		t.Fatalf("content-disposition = %q", got)
+	}
+	if !bytes.Equal(w.Body.Bytes(), wantPDF) {
+		t.Fatalf("body = %q", w.Body.Bytes())
+	}
+	if gotHTML != body {
+		t.Fatalf("converter html = %q", gotHTML)
+	}
+	if gotOpts != html2pdf.DefaultOptions() {
+		t.Fatalf("opts = %+v, want defaults", gotOpts)
+	}
+}
+
+func TestGeneratePDFEmptyBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
+		t.Fatal("converter must not be called")
+		return nil, nil
+	})
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader("  \n")))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if code := decodeResponseCode(t, w); code != http.StatusBadRequest {
+		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestGeneratePDFConversionFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubHTMLToPDFConvert(t, func(context.Context, string, html2pdf.Options) ([]byte, error) {
+		return nil, errors.New("render exploded")
+	})
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader("<p>hi</p>")))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if code := decodeResponseCode(t, w); code != http.StatusInternalServerError {
+		t.Fatalf("code = %d", code)
+	}
+	if strings.Contains(w.Body.String(), "render exploded") {
+		t.Fatalf("internal error leaked: %s", w.Body.String())
+	}
+}
+
+// TestHTMLToPDFUploadRealConversion 用真实 folio 渲染验证上传链路，不访问网络。
+func TestHTMLToPDFUploadRealConversion(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	content := []byte("<!DOCTYPE html><html><head><title>测试</title></head><body><h1>你好</h1></body></html>")
+	r.ServeHTTP(w, newHTMLToPDFUploadRequest(t, "demo.html", content, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if !bytes.HasPrefix(w.Body.Bytes(), []byte("%PDF-")) {
+		t.Fatalf("response is not a PDF: %q", w.Body.Bytes()[:min(w.Body.Len(), 8)])
+	}
+}
+
+// stubOCRRecognize 用桩函数替换真实识别器，返回恢复函数。
+func stubOCRRecognize(t *testing.T, fn func(context.Context, string, []byte) (ocr.Result, error)) {
+	t.Helper()
+	old := ocrRecognize
+	ocrRecognize = fn
+	t.Cleanup(func() { ocrRecognize = old })
+}
+
+// newOCRUploadRequest 构造 /ocr 的 multipart 上传请求。
+// filename 为空且 content 为 nil 时不创建 image 字段，用于模拟缺少文件；
+// fields 为额外的表单字段（如 engine），可为 nil。
+func newOCRUploadRequest(t *testing.T, filename string, content []byte, fields map[string]string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if filename != "" || content != nil {
+		fw, err := w.CreateFormFile("image", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/ocr", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return req
+}
+
+// encodeTestPNG 生成指定尺寸的透明 PNG 字节，用于上传测试。
+func encodeTestPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// ocrResponse 用于解析 /ocr 的 JSON 响应。
+type ocrResponse struct {
+	Code    int        `json:"code"`
+	Message string     `json:"message"`
+	Data    ocr.Result `json:"data"`
+}
+
+func TestIndexPageLinksOCR(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `href="/ocr"`) {
+		t.Fatalf("index page does not link to /ocr")
+	}
+}
+
+func TestOCRPage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ocr", nil))
+	assertHTMLPage(t, w)
+	body := w.Body.String()
+	if !strings.Contains(body, `id="ocr-form"`) || !strings.Contains(body, `name="image"`) {
+		t.Fatalf("page is missing OCR form fields")
+	}
+	if !strings.Contains(body, `id="paste-button"`) || !strings.Contains(body, "Ctrl+V") {
+		t.Fatalf("page is missing paste image support")
+	}
+}
+
+func TestOCRUploadSuccess(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	imageData := encodeTestPNG(t, 10, 8)
+	var gotData []byte
+	var gotEngine string
+	stubOCRRecognize(t, func(_ context.Context, engine string, data []byte) (ocr.Result, error) {
+		gotEngine = engine
+		gotData = data
+		return ocr.Result{
+			Text: "你好\nworld",
+			Items: []ocr.Item{
+				{Box: [4]int{1, 2, 30, 20}, Text: "你好", Score: 0.95},
+				{Box: [4]int{1, 30, 30, 50}, Text: "world", Score: 0.88},
+			},
+			Width:  10,
+			Height: 8,
+		}, nil
+	})
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newOCRUploadRequest(t, "demo.png", imageData, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	if gotEngine != ocr.EnginePaddle {
+		t.Fatalf("engine = %q, want %q", gotEngine, ocr.EnginePaddle)
+	}
+	if !bytes.Equal(gotData, imageData) {
+		t.Fatalf("recognizer did not receive uploaded bytes")
+	}
+	var resp ocrResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != http.StatusOK || resp.Message != "识别成功" {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if resp.Data.Text != "你好\nworld" || resp.Data.Width != 10 || resp.Data.Height != 8 || len(resp.Data.Items) != 2 {
+		t.Fatalf("data = %+v", resp.Data)
+	}
+	if resp.Data.Items[0].Box != [4]int{1, 2, 30, 20} || resp.Data.Items[1].Text != "world" {
+		t.Fatalf("items = %+v", resp.Data.Items)
+	}
+}
+
+func TestOCRUploadEngineSelection(t *testing.T) {
+	tests := []struct {
+		name       string
+		fields     map[string]string
+		wantEngine string
+		result     ocr.Result
+	}{
+		{
+			name:       "should default to paddle when engine omitted",
+			fields:     nil,
+			wantEngine: ocr.EnginePaddle,
+			result:     ocr.Result{Text: "text", Items: []ocr.Item{}, Width: 2, Height: 2},
+		},
+		{
+			name:       "should pass captcha engine and return captcha text",
+			fields:     map[string]string{"engine": ocr.EngineDdddocrCaptcha},
+			wantEngine: ocr.EngineDdddocrCaptcha,
+			result:     ocr.Result{Text: "f233g", Items: []ocr.Item{}, Width: 2, Height: 2},
+		},
+		{
+			name:       "should pass detect engine and return boxes",
+			fields:     map[string]string{"engine": ocr.EngineDdddocrDetect},
+			wantEngine: ocr.EngineDdddocrDetect,
+			result:     ocr.Result{Items: []ocr.Item{{Box: [4]int{0, 0, 2, 2}, Score: 0.9}}, Width: 2, Height: 2},
+		},
+		{
+			name:       "should default to paddle when engine empty",
+			fields:     map[string]string{"engine": ""},
+			wantEngine: ocr.EnginePaddle,
+			result:     ocr.Result{Text: "text", Items: []ocr.Item{}, Width: 2, Height: 2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			var gotEngine string
+			stubOCRRecognize(t, func(_ context.Context, engine string, _ []byte) (ocr.Result, error) {
+				gotEngine = engine
+				return tt.result, nil
+			})
+			r := newRouter()
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, newOCRUploadRequest(t, "demo.png", encodeTestPNG(t, 2, 2), tt.fields))
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+			if gotEngine != tt.wantEngine {
+				t.Fatalf("engine = %q, want %q", gotEngine, tt.wantEngine)
+			}
+			var resp ocrResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Code != http.StatusOK || resp.Data.Text != tt.result.Text || len(resp.Data.Items) != len(tt.result.Items) {
+				t.Fatalf("resp = %+v, want data %+v", resp, tt.result)
+			}
+			for i, item := range tt.result.Items {
+				if resp.Data.Items[i] != item {
+					t.Fatalf("item[%d] = %+v, want %+v", i, resp.Data.Items[i], item)
+				}
+			}
+		})
+	}
+}
+
+func TestOCRUploadParameterErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		filename    string
+		content     []byte
+		wantMessage string
+	}{
+		{"should reject missing image", "", nil, "请选择要识别的图片"},
+		{"should reject empty image", "empty.png", []byte{}, "图片内容为空"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			stubOCRRecognize(t, func(context.Context, string, []byte) (ocr.Result, error) {
+				t.Fatal("recognizer must not be called")
+				return ocr.Result{}, nil
+			})
+			r := newRouter()
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, newOCRUploadRequest(t, tt.filename, tt.content, nil))
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+			var resp Response
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Message, tt.wantMessage) {
+				t.Fatalf("resp = %+v, want message %q", resp, tt.wantMessage)
+			}
+		})
+	}
+}
+
+func TestOCRRecognizeErrorMapping(t *testing.T) {
+	tests := []struct {
+		name        string
+		err         error
+		wantStatus  int
+		wantMessage string
+		leak        string
+	}{
+		{"should map invalid image to bad request", ocr.ErrInvalidImage, http.StatusBadRequest, "图片格式无效", "invalid image"},
+		{"should map oversized image to bad request", ocr.ErrImageTooLarge, http.StatusBadRequest, "图片尺寸过大", "image too large"},
+		{"should map empty image to bad request", ocr.ErrEmptyImage, http.StatusBadRequest, "图片内容为空", "empty image"},
+		{"should map unsupported engine to bad request", fmt.Errorf("%w: unknown", ocr.ErrUnsupportedEngine), http.StatusBadRequest, "不支持的识别引擎", "unknown"},
+		{"should map missing models to internal error", fmt.Errorf("%w: missing det.onnx", ocr.ErrNotReady), http.StatusInternalServerError, "OCR 模型未就绪", "missing det.onnx"},
+		{"should hide internal error", errors.New("engine exploded"), http.StatusInternalServerError, "OCR 识别失败", "engine exploded"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			stubOCRRecognize(t, func(context.Context, string, []byte) (ocr.Result, error) {
+				return ocr.Result{}, tt.err
+			})
+			r := newRouter()
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, newOCRUploadRequest(t, "demo.png", encodeTestPNG(t, 2, 2), nil))
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+			var resp Response
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Code != tt.wantStatus || !strings.Contains(resp.Message, tt.wantMessage) {
+				t.Fatalf("resp = %+v, want message %q", resp, tt.wantMessage)
+			}
+			if tt.leak != "" && strings.Contains(w.Body.String(), tt.leak) {
+				t.Fatalf("internal error leaked: %s", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestOCRUploadInvalidImageWithoutStub(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newOCRUploadRequest(t, "bad.png", []byte("not an image"), nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	var resp Response
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Message, "图片格式无效") {
+		t.Fatalf("message = %q", resp.Message)
+	}
+}
+
+func TestOCRUploadTooLarge(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stubOCRRecognize(t, func(context.Context, string, []byte) (ocr.Result, error) {
+		t.Fatal("recognizer must not be called")
+		return ocr.Result{}, nil
+	})
+	r := newRouter()
+	content := make([]byte, maxOCRUploadBytes+1)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, newOCRUploadRequest(t, "large.png", content, nil))
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	var resp Response
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Message, "20MB") {
+		t.Fatalf("message = %q", resp.Message)
+	}
+}
+
+func TestEnglishResponses(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+
+	t.Run("should return english getKey error when x-lang is en", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/getKey", strings.NewReader(url.Values{"company": {"netsarang"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Lang", "en")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		var resp Response
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(resp.Message, "Please select a product") {
+			t.Fatalf("message = %q", resp.Message)
+		}
+	})
+
+	t.Run("should hide internal keygen error in english", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		form := url.Values{"company": {"netsarang"}, "app": {"nope"}, "version": {"7"}}
+		req := httptest.NewRequest(http.MethodPost, "/getKey", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Lang", "en")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		var resp Response
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Message != "Unsupported product" {
+			t.Fatalf("message = %q", resp.Message)
+		}
+	})
+
+	t.Run("should return english nginx format error when x-lang is en", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/nginx-format", strings.NewReader(""))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Lang", "en")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		var resp Response
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(resp.Message, "Please enter the configuration code") {
+			t.Fatalf("message = %q", resp.Message)
+		}
+	})
+
+	t.Run("should return english generate pdf error when x-lang is en", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/generate-pdf", strings.NewReader(""))
+		req.Header.Set("Content-Type", "text/html")
+		req.Header.Set("X-Lang", "en")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		var resp Response
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(resp.Message, "No HTML content provided") {
+			t.Fatalf("message = %q", resp.Message)
+		}
+	})
+
+	t.Run("should render english html2pdf page error when form lang is en", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req := newHTMLToPDFUploadRequest(t, "", nil, map[string]string{"lang": "en"})
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		if !strings.Contains(w.Body.String(), "Please select an HTML file to convert") {
+			t.Fatalf("body = %s", w.Body.String())
+		}
+	})
+
+	t.Run("should return english ocr error when x-lang is en", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req := newOCRUploadRequest(t, "", nil, nil)
+		req.Header.Set("X-Lang", "en")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d", w.Code)
+		}
+		var resp Response
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(resp.Message, "Please select an image to recognize") {
+			t.Fatalf("message = %q", resp.Message)
+		}
+	})
+}
+
+func TestIndexPageLinksMarkdown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `href="/markdown"`) {
+		t.Fatalf("index page does not link to /markdown")
+	}
+}
+
+func TestMarkdownPage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/markdown", nil))
+	assertHTMLPage(t, w)
+	body := w.Body.String()
+	for _, needle := range []string{
+		`id="editor"`, `id="preview"`, `id="export-html2pdf"`, `id="export-weasyprint"`,
+		`id="options-panel"`, `id="share-modal"`, `data-i18n="markdown.title"`,
+		`/static/js/i18n.js`, `/static/js/vendor/showdown.min.js`,
+		`/static/js/vendor/html2pdf.bundle.min.js`, `/static/js/vendor/purify.min.js`,
+		`/static/js/markdown.js`,
+	} {
+		if !strings.Contains(body, needle) {
+			t.Fatalf("markdown page is missing %q", needle)
+		}
+	}
+}
+
+func TestMarkdownStaticAssets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	for _, path := range []string{
+		"/static/js/i18n.js",
+		"/static/js/markdown.js",
+		"/static/css/markdown.css",
+		"/static/js/vendor/showdown.min.js",
+		"/static/js/vendor/html2pdf.bundle.min.js",
+		"/static/js/vendor/purify.min.js",
+		"/static/md/sample-zh.md",
+		"/static/md/sample-en.md",
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, w.Code)
+		}
+		if w.Body.Len() == 0 {
+			t.Fatalf("GET %s returned empty body", path)
+		}
+	}
+}
+
+func TestPagesIncludeI18n(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	pages := []struct {
+		path     string
+		pageName string
+	}{
+		{"/", "index"},
+		{"/nginx-format", "nginx-format"},
+		{"/wp", "html2pdf"},
+		{"/ocr", "ocr"},
+		{"/markdown", "markdown"},
+	}
+	for _, tt := range pages {
+		t.Run(tt.pageName, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, nil))
+			assertHTMLPage(t, w)
+			body := w.Body.String()
+			for _, needle := range []string{
+				`/static/js/i18n.js`,
+				`data-page="` + tt.pageName + `"`,
+				`data-i18n`,
+			} {
+				if !strings.Contains(body, needle) {
+					t.Fatalf("page %s is missing %q", tt.path, needle)
+				}
+			}
+		})
+	}
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/wp", nil))
+	if !strings.Contains(w.Body.String(), `name="lang"`) {
+		t.Fatalf("html2pdf page is missing lang hidden input")
 	}
 }

@@ -95,3 +95,5 @@ build/
 
 # nodebuf 会话 Cookie 配置文件（敏感信息）
 /config/nodebuf_session
+# OCR 运行时自动下载的模型与动态库
+/config/ocr/

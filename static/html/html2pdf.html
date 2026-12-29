@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="将 HTML 文件转换为 PDF 文档" data-i18n-content="html2pdf.description">
+    <meta name="keywords" content="HTML,PDF,转换,打印,页面设置"/>
+    <title data-i18n="html2pdf.title">HTML to PDF 转换器</title>
+    <link rel="shortcut icon" type="image/x-icon" href="/static/images/favicon.ico"/>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Raleway:200"/>
+    <link rel="stylesheet" href="/static/css/pure-min.css"/>
+    <link rel="stylesheet" href="/static/css/common.css"/>
+
+    <script type="text/javascript" src="/static/js/jquery-3.4.1.min.js"></script>
+    <script type="text/javascript" src="/static/js/layer/layer.js"></script>
+    <script type="text/javascript" src="/static/js/i18n.js"></script>
+    <script type="module" src="/static/js/index.js"></script>
+    <script type="text/javascript" src="/static/js/detection.js"></script>
+
+    <style>
+        .content {
+            line-height: 1.6;
+        }
+
+        .form-group {
+            margin-bottom: 16px;
+        }
+
+        .form-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+
+        .form-row .form-group {
+            flex: 1;
+            min-width: 140px;
+        }
+
+        .alert {
+            padding: 12px 16px;
+            border-radius: 4px;
+            margin-bottom: 16px;
+        }
+
+        .alert-error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .submit-button {
+            margin-top: 10px;
+        }
+
+        .version {
+            border-left: 1px solid #d6d6d6;
+            padding-left: 8px;
+            margin-left: 5px;
+        }
+    </style>
+</head>
+
+<body data-page="html2pdf">
+<div class="main">
+    <div class="header">
+        <h1 data-i18n="html2pdf.h1">HTML to PDF 转换器</h1>
+        <h2 data-i18n="html2pdf.h2">上传 HTML 文件，按需设置纸张、方向与边距后生成 PDF</h2>
+    </div>
+    <div class="content">
+        {{if .Error}}
+        <div class="alert alert-error" role="alert">{{.Error}}</div>
+        {{end}}
+        <form class="pure-form pure-form-stacked" method="post" action="/wp" enctype="multipart/form-data"
+              onsubmit="return disableSubmit(this)">
+            <input type="hidden" name="lang" value="zh">
+            <div class="form-group">
+                <label for="html_file"><b data-i18n="html2pdf.chooseFile">1. 选择 HTML 文件:</b></label>
+                <input class="pure-input-1" type="file" id="html_file" name="html_file" accept=".html,text/html" required>
+            </div>
+
+            <div class="form-group">
+                <b data-i18n="html2pdf.pageSettings">2. 设置 PDF 页面参数:</b>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="page_size" data-i18n="html2pdf.pageSize">页面大小:</label>
+                    <select class="pure-input-1" id="page_size" name="page_size">
+                        <option value="A4" {{if eq .PageSize "A4"}}selected{{end}}>A4</option>
+                        <option value="A3" {{if eq .PageSize "A3"}}selected{{end}}>A3</option>
+                        <option value="Letter" {{if eq .PageSize "Letter"}}selected{{end}}>Letter</option>
+                        <option value="Legal" {{if eq .PageSize "Legal"}}selected{{end}}>Legal</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="orientation" data-i18n="html2pdf.orientation">方向:</label>
+                    <select class="pure-input-1" id="orientation" name="orientation">
+                        <option value="portrait" {{if eq .Orientation "portrait"}}selected{{end}} data-i18n="html2pdf.portrait">纵向 (Portrait)</option>
+                        <option value="landscape" {{if eq .Orientation "landscape"}}selected{{end}} data-i18n="html2pdf.landscape">横向 (Landscape)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="margin_top" data-i18n="html2pdf.marginTop">上边距 (mm):</label>
+                    <input class="pure-input-1" type="number" id="margin_top" name="margin_top"
+                           value="{{.MarginTop}}" min="0" step="any">
+                </div>
+                <div class="form-group">
+                    <label for="margin_bottom" data-i18n="html2pdf.marginBottom">下边距 (mm):</label>
+                    <input class="pure-input-1" type="number" id="margin_bottom" name="margin_bottom"
+                           value="{{.MarginBottom}}" min="0" step="any">
+                </div>
+                <div class="form-group">
+                    <label for="margin_left" data-i18n="html2pdf.marginLeft">左边距 (mm):</label>
+                    <input class="pure-input-1" type="number" id="margin_left" name="margin_left"
+                           value="{{.MarginLeft}}" min="0" step="any">
+                </div>
+                <div class="form-group">
+                    <label for="margin_right" data-i18n="html2pdf.marginRight">右边距 (mm):</label>
+                    <input class="pure-input-1" type="number" id="margin_right" name="margin_right"
+                           value="{{.MarginRight}}" min="0" step="any">
+                </div>
+            </div>
+
+            <button class="pure-button pure-button-primary pure-input-rounded submit-button" type="submit"
+                    data-i18n="html2pdf.submit">
+                上传并转换
+            </button>
+        </form>
+    </div>
+    <div class="pure-g footer">
+        <div class="pure-u-1-2 legal-license" data-i18n-html="common.footerLicense">
+            This site is built with using <a href="https://www.purecss.cn" target="_black">Pure</a> v3.1.0
+        </div>
+        <div class="pure-u-1-2 legal-copyright" data-i18n-html="common.footerCopyright">
+            本网页所有代码版权归 <a href="https://www.bajins.com" target="_black">bajins.com</a> 所有。
+            <span class="version"></span>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 提交后禁用按钮，避免转换期间重复点击
+    function disableSubmit(form) {
+        var btn = form.querySelector('button[type="submit"]');
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = window.I18n ? window.I18n.t('html2pdf.converting') : '转换中…';
+        }
+        return true;
+    }
+</script>
+
+<!-- 统计代码 -->
+<!-- Global site tag (gtag.js) - Google Analytics -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=UA-130580298-1"></script>
+<script>
+    window.dataLayer = window.dataLayer || [];
+
+    function gtag() {
+        dataLayer.push(arguments);
+    }
+
+    gtag('js', new Date());
+    gtag('config', 'UA-130580298-1');
+</script>
+</body>
+
+</html>

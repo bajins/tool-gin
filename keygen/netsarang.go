@@ -4,11 +4,15 @@
 package keygen
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
 	"time"
 )
+
+// ErrUnknownProduct 表示请求的 NetSarang 产品不在支持列表中。
+var ErrUnknownProduct = errors.New("unknown netsarang product")
 
 // netsarangProductCodes 是 NetSarang 规范产品名到产品码的映射。
 var netsarangProductCodes = map[string]int{
@@ -93,7 +97,7 @@ func NetsarangKey(product string, version int) (string, error) {
 func netsarangKey(product string, version int, issueDate time.Time, randomSuffix int) (string, error) {
 	canonical, ok := NormalizeNetsarangProduct(product)
 	if !ok {
-		return "", fmt.Errorf("unknown netsarang product: %s", product)
+		return "", fmt.Errorf("%w: %s", ErrUnknownProduct, product)
 	}
 
 	// 签发日期仅取日期部分参与校验与拼装。

@@ -6,9 +6,13 @@ package keygen
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 )
+
+// ErrInvalidLicenseCount 表示许可证数量不在 1-500 的合法范围内。
+var ErrInvalidLicenseCount = errors.New("invalid license count")
 
 // registryWorkshopName 是写入授权码的用户名，与原脚本命令行调用时使用的固定值一致。
 const registryWorkshopName = "woytu"
@@ -48,7 +52,7 @@ var (
 // 返回定长小写十六进制字符串，长度为模数字节数的两倍。
 func registryWorkshopCode(name string, count int, random [4]byte) (string, error) {
 	if count < 1 || count > 500 {
-		return "", fmt.Errorf("invalid license count: %d", count)
+		return "", fmt.Errorf("%w: %d", ErrInvalidLicenseCount, count)
 	}
 
 	// 明文格式为「用户名\n数量\n」，随后追加 4 字节随机数。
