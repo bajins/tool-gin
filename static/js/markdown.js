@@ -590,7 +590,13 @@
         html2pdfButton.disabled = true;
 
         // 使用独立导出容器，避免工具栏、选项面板等页面 UI 进入 PDF；
-        // 必须保持正常文档流定位，否则 html2pdf 测量高度为 0
+        // 容器必须保持正常文档流定位，否则 html2pdf 测量高度为 0。
+        // 外层用 0 高度裁剪的 fixed 包裹层隐藏容器：不撑高页面、不显示内容，
+        // 且不把定位样式加在容器上（html2pdf 克隆容器后会强制 relative 定位，
+        // 加在容器上的偏移会导致克隆体移出画布、生成空白 PDF）。
+        var holder = document.createElement('div');
+        holder.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;' +
+            'overflow:hidden;pointer-events:none;';
         var container = document.createElement('div');
         container.style.cssText = 'width:800px;padding:24px;' +
             'box-sizing:border-box;background:#fff;';
@@ -598,13 +604,15 @@
         article.className = 'markdown-body';
         article.innerHTML = preview.innerHTML;
         container.appendChild(article);
-        document.body.appendChild(container);
+        holder.appendChild(container);
+        document.body.appendChild(holder);
 
         var opt = {
             margin: 1,
             filename: 'markdown.pdf',
             image: {type: 'jpeg', quality: 0.98},
-            html2canvas: {scale: 3},
+            // scale 3 像素量为 2 的 2.25 倍，长文导出慢且画布超过浏览器上限时会静默生成空白 PDF
+            html2canvas: {scale: 2},
             jsPDF: {unit: 'in', format: 'letter', orientation: 'portrait'},
             enableLinks: true
         };
@@ -613,8 +621,8 @@
          * 清理导出容器并恢复按钮状态。
          */
         function finish() {
-            if (container.parentNode) {
-                container.parentNode.removeChild(container);
+            if (holder.parentNode) {
+                holder.parentNode.removeChild(holder);
             }
             html2pdfBusy = false;
             html2pdfButton.disabled = false;
