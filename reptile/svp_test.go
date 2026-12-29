@@ -167,3 +167,106 @@ func TestAggregatorFiltersBeforeMergeAndDedupe(t *testing.T) {
 		t.Fatalf("got %q, want %q", decode(t, got), want)
 	}
 }
+
+func TestAggregatorReturnsStaleCacheWhileRefreshRuns(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	a := NewAggregator(20*time.Millisecond,
+		Source{Name: "a", Fetch: func(context.Context) (string, error) {
+			if calls.Add(1) == 1 {
+				return "old", nil
+			}
+			close(entered)
+			<-release
+			return "new", nil
+		}},
+	)
+	if got, err := a.Get(context.Background()); err != nil || decode(t, got) != "old" {
+		t.Fatalf("first get: got %q err=%v", got, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	result := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		got, err := a.Get(context.Background())
+		result <- got
+		errCh <- err
+	}()
+	select {
+	case got := <-result:
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+		if decode(t, got) != "old" {
+			t.Fatalf("stale get = %q, want old", decode(t, got))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Get 在刷新期间未立即返回旧缓存")
+	}
+	<-entered
+	close(release)
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		got, err := a.Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decode(t, got) == "new" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("后台刷新完成后未更新缓存")
+}
+
+func TestAggregatorRefreshSurvivesRequestCancel(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	a := NewAggregator(time.Minute,
+		Source{Name: "a", Fetch: func(ctx context.Context) (string, error) {
+			close(entered)
+			<-release
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "x", nil
+		}},
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.Get(ctx)
+		done <- err
+	}()
+	<-entered
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Get 未响应请求取消")
+	}
+	close(release)
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		got, err := a.Get(context.Background())
+		if errors.Is(err, ErrRefreshing) {
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if decode(t, got) == "x" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("请求取消后共享刷新未继续完成")
+}

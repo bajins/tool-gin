@@ -47,6 +47,9 @@ var (
 	ErrNoContent = errors.New("没有获取到内容")
 )
 
+// svpRefreshTimeout 是单次后台刷新的总超时时间，覆盖多来源并发抓取与浏览器兜底。
+const svpRefreshTimeout = 2 * time.Minute
+
 // userAgent 返回用于请求的 UA：首次调用时请求 GitHub 获取 v2rayN 最新版本号，
 // 请求超时或失败时回退到 utils.UserAgent。
 func userAgent() string {
@@ -106,8 +109,9 @@ func NewAggregator(ttl time.Duration, sources ...Source) *Aggregator {
 
 // Get 返回聚合后经 base64 编码的内容。
 //
-// ctx 控制本次刷新中各来源请求的生命周期。TTL 内直接返回缓存；
-// 刷新进行中时返回旧缓存，没有缓存则返回 ErrRefreshing。
+// 缓存有效时直接返回；缓存过期但仍有旧值时立即返回旧值并后台刷新；
+// 刷新进行中且没有缓存时返回 ErrRefreshing；冷启动时等待本次刷新完成。
+// 刷新使用独立的后台 ctx 与总超时，请求 ctx 仅取消冷启动等待，不中断共享刷新。
 func (a *Aggregator) Get(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	if a.cache != "" && time.Since(a.cachedAt) < a.ttl {
@@ -124,8 +128,37 @@ func (a *Aggregator) Get(ctx context.Context) (string, error) {
 		return "", ErrRefreshing
 	}
 	a.refreshing = true
+	stale := a.cache
 	a.mu.Unlock()
 
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.refresh()
+	}()
+
+	// 已有旧缓存时立即返回，由后台刷新更新缓存
+	if stale != "" {
+		return stale, nil
+	}
+	// 冷启动：等待刷新完成，请求取消只影响等待
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cache != "" {
+		return a.cache, nil
+	}
+	return "", ErrNoContent
+}
+
+// refresh 使用独立的后台 ctx 并发抓取所有来源并更新缓存，结束后释放单飞标记。
+func (a *Aggregator) refresh() {
+	ctx, cancel := context.WithTimeout(context.Background(), svpRefreshTimeout)
+	defer cancel()
 	// 无论刷新成功与否都要释放单飞标记
 	defer func() {
 		a.mu.Lock()
@@ -168,14 +201,13 @@ func (a *Aggregator) Get(ctx context.Context) (string, error) {
 
 	merged := dedupeLines(strings.Join(parts, "\n"))
 	if merged == "" {
-		return "", ErrNoContent
+		return
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(merged))
 	a.mu.Lock()
 	a.cache = encoded
 	a.cachedAt = time.Now()
 	a.mu.Unlock()
-	return encoded, nil
 }
 
 // StartKeepAlive 在后台定期对支持保活的来源执行保活。
