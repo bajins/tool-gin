@@ -262,6 +262,7 @@ const (
 // html2PDFView 是 HTML to PDF 页面模板的渲染数据。
 type html2PDFView struct {
 	Error        string
+	Converter    string
 	PageSize     string
 	Orientation  string
 	MarginTop    string
@@ -273,6 +274,7 @@ type html2PDFView struct {
 // defaultHTML2PDFView 返回页面的默认表单值。
 func defaultHTML2PDFView() html2PDFView {
 	return html2PDFView{
+		Converter:    html2pdf.EngineGopdfgo,
 		PageSize:     "A4",
 		Orientation:  "portrait",
 		MarginTop:    "0",
@@ -286,6 +288,7 @@ func defaultHTML2PDFView() html2PDFView {
 // c 为当前请求上下文，表单值取自 POST 表单。
 func html2PDFFormView(c *gin.Context) html2PDFView {
 	return html2PDFView{
+		Converter:    c.PostForm("converter"),
 		PageSize:     c.PostForm("page_size"),
 		Orientation:  c.PostForm("orientation"),
 		MarginTop:    c.PostForm("margin_top"),
@@ -306,6 +309,8 @@ func renderHTML2PDFError(c *gin.Context, status int, view html2PDFView, message 
 // c 为当前请求上下文，用于确定提示语言；err 为 html2pdf.ParseOptions 返回的错误。
 func html2PDFOptionMessage(c *gin.Context, err error) string {
 	switch {
+	case errors.Is(err, html2pdf.ErrInvalidEngine):
+		return localize(c, "转换引擎无效", "Invalid conversion engine")
 	case errors.Is(err, html2pdf.ErrInvalidPageSize):
 		return localize(c, "页面大小无效", "Invalid page size")
 	case errors.Is(err, html2pdf.ErrInvalidOrientation):
@@ -351,6 +356,7 @@ func HTMLToPDF(c *gin.Context) {
 		c.PostForm("page_size"), c.PostForm("orientation"),
 		c.PostForm("margin_top"), c.PostForm("margin_bottom"),
 		c.PostForm("margin_left"), c.PostForm("margin_right"),
+		c.PostForm("converter"),
 	)
 	if err != nil {
 		renderHTML2PDFError(c, http.StatusBadRequest, view, html2PDFOptionMessage(c, err))

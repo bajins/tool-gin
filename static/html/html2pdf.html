@@ -50,6 +50,21 @@
             border: 1px solid #f5c6cb;
         }
 
+        .converter-options {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-top: 8px;
+        }
+
+        .converter-options label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 0;
+            font-weight: normal;
+        }
+
         .submit-button {
             margin-top: 10px;
         }
@@ -121,6 +136,22 @@
                     <label for="margin_right" data-i18n="html2pdf.marginRight">右边距 (mm):</label>
                     <input class="pure-input-1" type="number" id="margin_right" name="margin_right"
                            value="{{.MarginRight}}" min="0" step="any">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <b data-i18n="html2pdf.engine">3. 转换引擎:</b>
+                <div class="converter-options">
+                    <label>
+                        <input type="radio" name="converter" value="gopdfgo"
+                               {{if or (eq .Converter "gopdfgo") (eq .Converter "")}}checked{{end}}>
+                        gopdfgo <span data-i18n="html2pdf.recommended">(推荐)</span>
+                    </label>
+                    <label>
+                        <input type="radio" name="converter" value="folio"
+                               {{if eq .Converter "folio"}}checked{{end}}>
+                        folio
+                    </label>
                 </div>
             </div>
 

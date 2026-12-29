@@ -445,6 +445,9 @@ func TestHTMLToPDFPage(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `action="/wp"`) {
 		t.Fatalf("page does not post to /wp: %s", w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), `name="converter"`) {
+		t.Fatalf("page does not offer converter selection: %s", w.Body.String())
+	}
 }
 
 func TestHTMLToPDFUploadSuccess(t *testing.T) {
@@ -466,6 +469,7 @@ func TestHTMLToPDFUploadSuccess(t *testing.T) {
 		"margin_bottom": "20",
 		"margin_left":   "30",
 		"margin_right":  "40",
+		"converter":     "folio",
 	})
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -485,6 +489,7 @@ func TestHTMLToPDFUploadSuccess(t *testing.T) {
 		t.Fatalf("converter html = %q", gotHTML)
 	}
 	wantOpts := html2pdf.Options{
+		Engine:      html2pdf.EngineFolio,
 		PageSize:    "A3",
 		Orientation: "landscape",
 		Margin:      html2pdf.Margin{Top: 10, Bottom: 20, Left: 30, Right: 40},
@@ -522,6 +527,7 @@ func TestHTMLToPDFUploadErrors(t *testing.T) {
 	}{
 		{"should reject missing file", "", nil, nil, "请选择要转换的 HTML 文件"},
 		{"should reject non-html file", "demo.txt", []byte("hi"), nil, "文件类型无效"},
+		{"should reject unknown converter", "demo.html", []byte("<p>hi</p>"), map[string]string{"converter": "weasyprint"}, "转换引擎无效"},
 		{"should reject unknown page size", "demo.html", []byte("<p>hi</p>"), map[string]string{"page_size": "B5"}, "页面大小无效"},
 		{"should reject unknown orientation", "demo.html", []byte("<p>hi</p>"), map[string]string{"orientation": "sideways"}, "页面方向无效"},
 		{"should reject negative margin", "demo.html", []byte("<p>hi</p>"), map[string]string{"margin_top": "-1"}, "边距必须是不小于 0 的数字"},
@@ -645,7 +651,7 @@ func TestGeneratePDFConversionFailure(t *testing.T) {
 	}
 }
 
-// TestHTMLToPDFUploadRealConversion 用真实 folio 渲染验证上传链路，不访问网络。
+// TestHTMLToPDFUploadRealConversion 用真实默认引擎渲染验证上传链路，不访问网络。
 func TestHTMLToPDFUploadRealConversion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := newRouter()

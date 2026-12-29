@@ -11,7 +11,9 @@ require (
 	github.com/gin-contrib/static v1.1.12
 	github.com/gin-gonic/gin v1.13.0
 	github.com/go-resty/resty/v2 v2.17.2
-	golang.org/x/image v0.47.0
+	github.com/polestorm/gopdfgo v0.2.1
+	golang.org/x/image v0.48.0
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -28,6 +30,7 @@ require (
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
+	github.com/go-text/typesetting v0.3.6-0.20261001104650-7f66441ebcc8 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
@@ -47,6 +50,5 @@ require (
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )

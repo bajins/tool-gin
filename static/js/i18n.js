@@ -81,6 +81,8 @@
             'html2pdf.marginBottom': '下边距 (mm):',
             'html2pdf.marginLeft': '左边距 (mm):',
             'html2pdf.marginRight': '右边距 (mm):',
+            'html2pdf.engine': '3. 转换引擎:',
+            'html2pdf.recommended': '(推荐)',
             'html2pdf.submit': '上传并转换',
             'html2pdf.converting': '转换中…',
 
@@ -258,6 +260,8 @@
             'html2pdf.marginBottom': 'Bottom margin (mm):',
             'html2pdf.marginLeft': 'Left margin (mm):',
             'html2pdf.marginRight': 'Right margin (mm):',
+            'html2pdf.engine': '3. Conversion engine:',
+            'html2pdf.recommended': '(Recommended)',
             'html2pdf.submit': 'Upload & Convert',
             'html2pdf.converting': 'Converting…',
 
