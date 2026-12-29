@@ -30,9 +30,9 @@ for item in ${os_arch_array}; do
   if [[ "$os" == "android" ]] || [[ "$os" == "ios" ]] || [[ "$os" == "darwin" && "$arch" == *arm* ]]; then
     continue
   fi
-  if [ "$os" != "linux" ] || [ "$arch" != "amd64" ]; then
-    continue
-  fi
+#  if [ "$os" != "linux" ] || [ "$arch" != "amd64" ]; then
+#    continue
+#  fi
 
   # 设置变量
   export GOOS="$os" GOARCH="$arch"
