@@ -46,7 +46,7 @@ body {
 .workspace {
     display: flex;
     flex: 1 1 auto;
-    gap: 12px;
+    gap: 0;
     align-items: stretch;
     width: 100%;
     max-width: 1600px;
@@ -58,8 +58,8 @@ body {
 }
 
 .editor {
-    flex: 1 1 50%;
-    min-width: 0;
+    flex: 0 1 calc(var(--split-ratio, .5) * 100%);
+    min-width: 220px;
     height: 100%;
     padding: 12px 14px;
     box-sizing: border-box;
@@ -74,8 +74,8 @@ body {
 }
 
 .preview-wrap {
-    flex: 1 1 50%;
-    min-width: 0;
+    flex: 0 1 calc((1 - var(--split-ratio, .5)) * 100%);
+    min-width: 220px;
     height: 100%;
     padding: 14px 18px;
     box-sizing: border-box;
@@ -83,6 +83,47 @@ body {
     border: 1px solid #d4d4d4;
     border-radius: 6px;
     background: #fff;
+}
+
+/* 编辑区与预览区之间的可拖动分隔条 */
+.splitter {
+    position: relative;
+    flex: 0 0 12px;
+    width: 12px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+}
+
+.splitter::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2px;
+    height: 36px;
+    border-radius: 1px;
+    background: #d4d4d4;
+    transform: translate(-50%, -50%);
+    transition: height .15s ease, background .15s ease;
+}
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter.dragging::before {
+    height: 56px;
+    background: #2a6a88;
+}
+
+.splitter:focus-visible {
+    border-radius: 4px;
+    outline: 2px solid #2a6a88;
+    outline-offset: -2px;
+}
+
+body.splitter-dragging {
+    cursor: col-resize;
+    user-select: none;
 }
 
 .editor:focus,
@@ -232,6 +273,7 @@ body {
 body.reader-mode .markdown-header,
 body.reader-mode .markdown-toolbar,
 body.reader-mode .editor,
+body.reader-mode .splitter,
 body.reader-mode .options-panel,
 body.reader-mode .options-backdrop {
     display: none;
@@ -354,17 +396,24 @@ body.reader-mode .preview-wrap {
 
     .workspace {
         flex-direction: column;
+        gap: 12px;
         padding: 10px;
         overflow: auto;
     }
 
+    .splitter {
+        display: none;
+    }
+
     .editor {
         flex: 0 0 auto;
+        min-width: 0;
         height: 40vh;
     }
 
     .preview-wrap {
         flex: 1 1 auto;
+        min-width: 0;
         height: auto;
         min-height: 40vh;
     }

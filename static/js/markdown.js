@@ -1,6 +1,6 @@
 /**
- * markdown.js 实现 Markdown 实时编辑预览、Showdown 选项面板、分享链接、阅读模式、
- * 新标签页预览、客户端 Html2pdf 导出与后端 PDF 导出。
+ * markdown.js 实现 Markdown 实时编辑预览、分隔条拖动调整宽度、Showdown 选项面板、
+ * 分享链接、阅读模式、新标签页预览、客户端 Html2pdf 导出与后端 PDF 导出。
  */
 (function () {
     'use strict';
@@ -16,6 +16,12 @@
     }
 
     var STORAGE_KEY = 'tool-gin:markdown-options';
+    var SPLIT_STORAGE_KEY = 'tool-gin:markdown-split';
+    // 分隔条两侧面板的最小宽度（像素）
+    var MIN_PANE_WIDTH = 220;
+    // 键盘方向键调整分隔比例的步长，按住 Shift 使用较大步长
+    var SPLIT_KEY_STEP = 0.02;
+    var SPLIT_KEY_STEP_LARGE = 0.1;
 
     // 与 demo 一致的默认选项，覆盖 Showdown 自带的默认值
     var DEFAULT_OPTIONS = {
@@ -39,6 +45,8 @@
 
     var editor = document.getElementById('editor');
     var preview = document.getElementById('preview');
+    var workspace = document.getElementById('workspace');
+    var splitter = document.getElementById('splitter');
     var toggleOptionsButton = document.getElementById('toggle-options');
     var optionsPanel = document.getElementById('options-panel');
     var optionsBackdrop = document.getElementById('options-backdrop');
@@ -64,6 +72,9 @@
     var lastFocus = null;
     var html2pdfBusy = false;
     var backendBusy = false;
+    // 当前期望的左栏占比与拖动中的指针信息
+    var splitRatio = 0.5;
+    var splitDrag = null;
 
     /**
      * 限制标题起始级别在 1-6 之间。
@@ -366,6 +377,154 @@
             toast.hidden = true;
             toastTimer = null;
         }, 3000);
+    }
+
+    /**
+     * 限制分隔比例，保证两侧面板不小于最小宽度。
+     * ratio 为期望的左栏占比；返回当前容器宽度下合法的比例。
+     */
+    function clampSplitRatio(ratio) {
+        var style = window.getComputedStyle(workspace);
+        var paddingLeft = parseFloat(style.paddingLeft) || 0;
+        var paddingRight = parseFloat(style.paddingRight) || 0;
+        var usable = workspace.clientWidth - paddingLeft - paddingRight - splitter.offsetWidth;
+        if (!Number.isFinite(usable) || usable <= 0) {
+            return 0.5;
+        }
+        var minRatio = MIN_PANE_WIDTH / usable;
+        if (minRatio >= 0.5) {
+            return 0.5;
+        }
+        if (ratio < minRatio) {
+            return minRatio;
+        }
+        if (ratio > 1 - minRatio) {
+            return 1 - minRatio;
+        }
+        return ratio;
+    }
+
+    /**
+     * 将分隔比例应用到布局并同步无障碍属性。
+     * ratio 为期望的左栏占比，实际应用前会按最小宽度限制。
+     */
+    function applySplitRatio(ratio) {
+        var applied = clampSplitRatio(ratio);
+        workspace.style.setProperty('--split-ratio', applied.toFixed(4));
+        splitter.setAttribute('aria-valuenow', String(Math.round(applied * 100)));
+    }
+
+    /**
+     * 保存分隔比例到 localStorage，存储不可用时忽略。
+     * ratio 为左栏占比。
+     */
+    function saveSplitRatio(ratio) {
+        try {
+            window.localStorage.setItem(SPLIT_STORAGE_KEY, ratio.toFixed(4));
+        } catch (e) {
+            // 存储不可用时忽略，不影响当前会话
+        }
+    }
+
+    /**
+     * 读取 localStorage 中保存的分隔比例，不存在或非法时返回默认值 0.5。
+     */
+    function loadSplitRatio() {
+        try {
+            var raw = parseFloat(window.localStorage.getItem(SPLIT_STORAGE_KEY));
+            if (Number.isFinite(raw) && raw > 0 && raw < 1) {
+                return raw;
+            }
+        } catch (e) {
+            // 存储不可用时使用默认比例
+        }
+        return 0.5;
+    }
+
+    /**
+     * 根据指针横坐标更新分隔比例。
+     * clientX 为指针在视口中的横坐标。
+     */
+    function updateSplitFromPointer(clientX) {
+        var ratio = (clientX - splitDrag.contentLeft - splitDrag.splitterWidth / 2) / splitDrag.usableWidth;
+        splitRatio = clampSplitRatio(ratio);
+        applySplitRatio(splitRatio);
+    }
+
+    /**
+     * 开始拖动分隔条。
+     * event 为分隔条上的 pointerdown 事件。
+     */
+    function startSplitDrag(event) {
+        if (event.button !== 0) {
+            return;
+        }
+        event.preventDefault();
+        var style = window.getComputedStyle(workspace);
+        var paddingLeft = parseFloat(style.paddingLeft) || 0;
+        var paddingRight = parseFloat(style.paddingRight) || 0;
+        splitDrag = {
+            pointerId: event.pointerId,
+            contentLeft: workspace.getBoundingClientRect().left + paddingLeft,
+            splitterWidth: splitter.offsetWidth,
+            usableWidth: workspace.clientWidth - paddingLeft - paddingRight - splitter.offsetWidth
+        };
+        splitter.classList.add('dragging');
+        document.body.classList.add('splitter-dragging');
+        splitter.setPointerCapture(event.pointerId);
+        splitter.focus();
+    }
+
+    /**
+     * 拖动分隔条过程中更新比例。
+     * event 为分隔条上的 pointermove 事件。
+     */
+    function moveSplitDrag(event) {
+        if (!splitDrag || event.pointerId !== splitDrag.pointerId) {
+            return;
+        }
+        updateSplitFromPointer(event.clientX);
+    }
+
+    /**
+     * 结束拖动分隔条并保存比例。
+     * event 为分隔条上的 pointerup 或 pointercancel 事件。
+     */
+    function endSplitDrag(event) {
+        if (!splitDrag || event.pointerId !== splitDrag.pointerId) {
+            return;
+        }
+        if (splitter.hasPointerCapture(event.pointerId)) {
+            splitter.releasePointerCapture(event.pointerId);
+        }
+        splitDrag = null;
+        splitter.classList.remove('dragging');
+        document.body.classList.remove('splitter-dragging');
+        saveSplitRatio(splitRatio);
+    }
+
+    /**
+     * 使用键盘调整分隔条位置。
+     * event 为分隔条上的 keydown 事件。
+     */
+    function handleSplitterKeydown(event) {
+        var step = event.shiftKey ? SPLIT_KEY_STEP_LARGE : SPLIT_KEY_STEP;
+        var ratio = splitRatio;
+        if (event.key === 'ArrowLeft') {
+            ratio -= step;
+        } else if (event.key === 'ArrowRight') {
+            ratio += step;
+        } else if (event.key === 'Home') {
+            ratio = 0;
+        } else if (event.key === 'End') {
+            ratio = 1;
+        } else {
+            return;
+        }
+        event.preventDefault();
+        splitRatio = clampSplitRatio(ratio);
+        applySplitRatio(splitRatio);
+        saveSplitRatio(splitRatio);
     }
 
     /**
@@ -733,6 +892,20 @@
     html2pdfButton.addEventListener('click', exportHtml2pdf);
     weasyprintButton.addEventListener('click', exportBackend);
 
+    splitter.addEventListener('pointerdown', startSplitDrag);
+    splitter.addEventListener('pointermove', moveSplitDrag);
+    splitter.addEventListener('pointerup', endSplitDrag);
+    splitter.addEventListener('pointercancel', endSplitDrag);
+    splitter.addEventListener('dblclick', function () {
+        splitRatio = 0.5;
+        applySplitRatio(splitRatio);
+        saveSplitRatio(splitRatio);
+    });
+    splitter.addEventListener('keydown', handleSplitterKeydown);
+    window.addEventListener('resize', function () {
+        applySplitRatio(splitRatio);
+    });
+
     // Esc 依次关闭弹窗、选项面板与阅读模式
     document.addEventListener('keydown', function (event) {
         if (event.key !== 'Escape') {
@@ -759,9 +932,11 @@
         }
     });
 
-    // 初始化选项、面板与内容
+    // 初始化选项、分隔比例、面板与内容
     optionDefs = buildOptionDefs();
     createConverter();
     renderOptionsList();
+    splitRatio = loadSplitRatio();
+    applySplitRatio(splitRatio);
     initContent();
 })();
