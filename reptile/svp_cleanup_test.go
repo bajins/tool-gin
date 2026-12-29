@@ -1,6 +1,10 @@
 package reptile
 
 import (
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +91,42 @@ func TestIsLatestTime(t *testing.T) {
 			t.Fatal("expected true for newer timestamp")
 		}
 	})
+	t.Run("should support subscription update label", func(t *testing.T) {
+		smTime.Delete(9005)
+		const text = "订阅地址更新于：2026-12-29 13:33:45"
+		if !isLatestTime(9005, text) {
+			t.Fatal("expected true on first sight")
+		}
+		if isLatestTime(9005, text) {
+			t.Fatal("expected false for unchanged timestamp")
+		}
+	})
+}
+
+func TestParseSvpHtmlExtractsSubscriptionFromCard(t *testing.T) {
+	// 避免 userAgent() 首次调用访问网络
+	vnVersionOnce.Do(func() {})
+	vnVersion.Store("test")
+
+	const nodes = "ss://example-node-1\nss://example-node-2"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(base64.StdEncoding.EncodeToString([]byte(nodes))))
+	}))
+	defer srv.Close()
+
+	html := fmt.Sprintf(`<html><body>
+<section class="tj1044-card" aria-label="免费订阅地址">
+  <small>订阅地址更新于：2026-12-29 13:33:45</small>
+  <div class="tj-well"><input readonly="readonly" type="text" value="%s/sub" aria-label="订阅地址" /></div>
+</section>
+</body></html>`, srv.URL)
+	got, err := parseSvpHtml([]byte(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nodes {
+		t.Fatalf("got %q, want %q", got, nodes)
+	}
 }
 
 func TestExtractLinksFromSection(t *testing.T) {

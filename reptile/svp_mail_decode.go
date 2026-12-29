@@ -26,8 +26,8 @@ import (
 var (
 	// cfEmailLinkRegex 匹配带 data-cfemail 属性的完整 <a> 标签，捕获其中的十六进制编码串
 	cfEmailLinkRegex = regexp.MustCompile(`<a [^>]*data-cfemail="([a-f0-9]+)"[^>]*>.*?</a>`)
-	// lastUpdateTimeRegex 匹配页面中的"最后更新时间"文本
-	lastUpdateTimeRegex = regexp.MustCompile(`最后更新时间:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
+	// lastUpdateTimeRegex 匹配页面中的"最后更新时间"或"订阅地址更新于"文本
+	lastUpdateTimeRegex = regexp.MustCompile(`(?:最后更新时间:|订阅地址更新于[：:])\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
 	// markdownURLRegex 匹配 Markdown 行内的 http(s) URL
 	markdownURLRegex = regexp.MustCompile(`https?://[^\s)"\]]+`)
 )
@@ -99,26 +99,16 @@ func parseSvpHtml(htmlContent []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// 新版页面：订阅地址位于卡片 input 的 value 属性中
+	if subURL, ok := doc.Find(`section.tj1044-card input[aria-label="订阅地址"]`).First().Attr("value"); ok && urlRegex.MatchString(subURL) {
+		return fetchSvpSubscriptionContent(subURL)
+	}
 	// 找到最后一个pre
 	pre := doc.Find(`pre`).Last()
 	if pre.Length() > 0 {
 		ret := pre.Text()
 		if urlRegex.MatchString(ret) {
-			client := resty.New().SetTimeout(svpRequestTimeout)
-			client.SetHeader("User-Agent", userAgent())
-			resp, err := client.R().Get(ret)
-			if err != nil {
-				return "", err
-			}
-			if resp.IsError() {
-				return "", fmt.Errorf("请求错误，url：%v，响应状态: %v，响应内容：%v", ret, resp.Status(), string(resp.Body()))
-			}
-			dbuf := make([]byte, base64.StdEncoding.DecodedLen(len(resp.Body())))
-			n, err := base64.StdEncoding.Decode(dbuf, resp.Body())
-			if err != nil {
-				return "", err
-			}
-			return string(dbuf[:n]), nil
+			return fetchSvpSubscriptionContent(ret)
 		}
 		decodedHTML, err := processSvpLinks(ret)
 		if err != nil {
@@ -133,6 +123,27 @@ func parseSvpHtml(htmlContent []byte) (string, error) {
 		return doc.Text(), nil
 	}
 	return "", nil
+}
+
+// fetchSvpSubscriptionContent 请求订阅地址并做 base64 解码。
+//
+// subURL 为订阅地址；请求失败或解码失败时返回错误。
+func fetchSvpSubscriptionContent(subURL string) (string, error) {
+	client := resty.New().SetTimeout(svpRequestTimeout)
+	client.SetHeader("User-Agent", userAgent())
+	resp, err := client.R().Get(subURL)
+	if err != nil {
+		return "", err
+	}
+	if resp.IsError() {
+		return "", fmt.Errorf("请求错误，url：%v，响应状态: %v，响应内容：%v", subURL, resp.Status(), string(resp.Body()))
+	}
+	dbuf := make([]byte, base64.StdEncoding.DecodedLen(len(resp.Body())))
+	n, err := base64.StdEncoding.Decode(dbuf, resp.Body())
+	if err != nil {
+		return "", err
+	}
+	return string(dbuf[:n]), nil
 }
 
 // isLatestTime 判断页面内容是否比上次见到的更新；无时间标记或解析失败时视为最新

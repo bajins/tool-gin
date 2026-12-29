@@ -134,16 +134,11 @@ func getSvpAbshareGit(ctx context.Context) (string, error) {
 	return strings.Join(parts, "\n"), nil
 }
 
-// getSvpAbshareDP 从 tuijianvpn 页面获取订阅内容，依次尝试直连解析、
-// 模拟表单提交评论后再次解析，最后回退到无头浏览器。
+// getSvpAbshareDP 从 tuijianvpn 页面获取订阅内容并解码。
 //
-// ctx 控制请求生命周期以及浏览器兜底会话。
+// ctx 控制请求生命周期。
 func getSvpAbshareDP(ctx context.Context) (string, error) {
 	url := "https://tuijianvpn.com/1044"
-
-	/*
-		硬编码请求
-	*/
 
 	resp, err := resty.New().SetTimeout(svpRequestTimeout).SetHeader("User-Agent", utils.UserAgent).
 		R().SetContext(ctx).Get(url)
@@ -154,88 +149,7 @@ func getSvpAbshareDP(ctx context.Context) (string, error) {
 	if !isLatestTime(2, result) {
 		return "", nil
 	}
-	urls, err := parseSvpHtml([]byte(result))
-	if err != nil {
-		return "", err
-	}
-	if urls != "" {
-		return urls, nil
-	}
-
-	/*
-		模拟表单提交评论
-	*/
-
-	client := resty.New().SetTimeout(svpRequestTimeout)
-	req := client.NewRequest().SetContext(ctx)
-	if _, err := req.Get(url); err != nil {
-		return "", err
-	}
-	// Step 2: 模拟表单提交评论
-	if _, err := req.SetFormData(map[string]string{
-		"action":              "wpdAddComment",
-		"wc_comment":          randomLower(5),
-		"wc_name":             "csbxdh",
-		"wc_email":            "hskdcbf@gmail.com",
-		"wc_website":          "",
-		"submit":              "发表评论",
-		"wpdiscuz_unique_id":  "0_0",
-		"comment_mail_notify": "comment_mail_notify",
-		"wpd_comment_depth":   "1",
-		"postId":              "1044",
-	}).Post("https://tuijianvpn.com/wp-admin/admin-ajax.php"); err != nil {
-		return "", err
-	}
-
-	// Step 3: 再次 GET 请求获取内容
-	resp, err = req.Get(url)
-	if err != nil {
-		return "", err
-	}
-	if !isLatestTime(2, string(resp.Body())) {
-		return "", nil
-	}
-	urls, err = parseSvpHtml(resp.Body())
-	if err != nil {
-		return "", err
-	}
-	if urls != "" {
-		return urls, nil
-	}
-
-	/*
-		调用浏览器请求
-	*/
-
-	// 随机字符串
-	randStr := randomLower(5)
-	name := randomMixed(5)
-
-	// JS更好的获取值，原生CSS selector和XPath不支持匹配到相同标签元素时获取第几个
-	return runInBrowser(ctx, url,
-		`document.querySelectorAll(".su-box-content.su-u-clearfix.su-u-trim pre")[1].innerText`,
-		// 点击元素
-		chromedp.Click(`#wpd-editor-0_0 > div.ql-editor > p`),
-		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			// 通过 JS 设置文本
-			_, err := chromedp.Evaluate[any](fmt.Sprintf(
-				`document.querySelector('#wpd-editor-0_0 > div.ql-editor > p').textContent = '%s';`,
-				randStr))(ctx, t)
-			return err
-		}),
-		chromedp.SendKeys(`#wc_name-0_0`, name),
-		chromedp.SendKeys(`#wc_email-0_0`, randomMixed(5)+"@gmail.com"),
-		// 点击元素
-		chromedp.Click(`#wpd-field-submit-0_0`),
-		logAction("发表评论"),
-		// 查找并等待可见
-		chromedp.WaitVisible(fmt.Sprintf(`img[alt="%s"]`, name)),
-		// 执行页面刷新
-		chromedp.Reload(),
-		logAction("Refreshing page..."),
-		// 查找并等待可见
-		chromedp.WaitVisible(`.su-box-content.su-u-clearfix.su-u-trim pre`),
-	)
+	return parseSvpHtml(resp.Body())
 }
 
 // getSvpAbshareDP1 从 vpnea 页面获取订阅内容，依次尝试带 Cookie 的直连请求、
