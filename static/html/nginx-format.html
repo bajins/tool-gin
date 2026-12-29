@@ -36,10 +36,12 @@
         }
 
         #text-code {
-            /*resize: none;*/
+            display: block;
+            box-sizing: border-box;
             width: 100%;
             max-width: 100%;
-            height: 300px;
+            height: 60vh;
+            min-height: 360px;
             max-height: 100%;
         }
 
@@ -88,7 +90,7 @@
             <legend></legend>
             <div class="pure-u-1">
                 <label for="text-code"><b>配置代码:</b></label>
-                <textarea id="text-code" class="pure-u-1-2 pure-u-md-1-3"></textarea>
+                <textarea id="text-code"></textarea>
             </div>
         </form>
     </div>
