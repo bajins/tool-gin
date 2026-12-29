@@ -1,0 +1,5 @@
+# top comment
+server {
+    # inner comment
+    listen 80; # trailing comment
+}

@@ -1,0 +1,4 @@
+server {
+    set $a "x;y{z}";
+    log_format main "$remote_addr - $request";
+}

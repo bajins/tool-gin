@@ -1,16 +1,22 @@
 package reptile
 
+/**
+ * svp.go 负责聚合多个公开来源的免费代理订阅内容：
+ * 每个来源独立抓取，成功结果按来源保留；聚合并按行去重后以 base64 返回，
+ * 结果在内存中按 TTL 缓存，同一时间只允许一个刷新任务执行。
+ */
+
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,322 +26,306 @@ import (
 	"github.com/go-resty/resty/v2"
 )
 
-type RequestCounter struct {
-	count  int
-	expiry time.Time
-}
-
 var (
-	urlRegex   = regexp.MustCompile(`(?:(?:https?|ftp)://)?(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}|\[(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|::|localhost|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?(?:[/?#]\S*)?`)
-	httpsRegex = regexp.MustCompile("https?:/+(.*)")
+	urlRegex = regexp.MustCompile(`(?:(?:https?|ftp)://)?(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}|\[(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:|::|localhost|\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?(?:[/?#]\S*)?`)
 	// 匹配协议开头的正则
 	schemeReg = regexp.MustCompile(`(?i)(http|https|socks|socks5|v2rayn|hy2|hysteria2\+realm|hysteria2\+realm\+http|naive\+https|naive\+quic|socks4|vmess|ssr|ss|vless|trojan|hysteria2|tuic|wireguard|anytls|naive)://\S+`)
 
-	vnVersion   atomic.Value // 存储预热的缓存数据
-	smTime      sync.Map     // 存储时间
-	svpMapCache sync.Map     // 存储预热的缓存数据
-	svpCache    atomic.Value // 存储预热的缓存数据
-	//ipTracker map[string]struct{} // 使用空结构体节省内存
-	//ipMutex   sync.Mutex          // 用于保护ipTracker的互斥锁
+	// smTime 各来源上次见到的"最后更新时间"
+	smTime sync.Map
 
-	setSvpCacheTime atomic.Value // 创建一个计数器切片
-	//ipCounter       = make(map[string]RequestCounter) // 创建一个计数器切片
-	//cacheMutex      sync.RWMutex                      // 用于保护缓存的读写锁
-	//cacheOnce sync.Map // map[string]*sync.Once
-	reqSync atomic.Bool
+	// vnVersion 懒加载的 v2rayN 版本号，作为请求 UA 使用
+	vnVersion atomic.Value
+	// vnVersionOnce 保证 vnVersion 只加载一次
+	vnVersionOnce sync.Once
 )
 
-const (
-	expiryDuration = 3 * time.Minute
+var (
+	// ErrRefreshing 表示首次刷新尚未完成且没有可用缓存
+	ErrRefreshing = errors.New("svp 正在刷新中")
+	// ErrNoContent 表示所有来源都没有可用内容
+	ErrNoContent = errors.New("没有获取到内容")
 )
 
-func init() {
-	{
-		response, err := resty.New().R().
+// userAgent 返回用于请求的 UA：首次调用时请求 GitHub 获取 v2rayN 最新版本号，
+// 请求超时或失败时回退到 utils.UserAgent。
+func userAgent() string {
+	vnVersionOnce.Do(func() {
+		ua := utils.UserAgent
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		response, err := resty.New().R().SetContext(ctx).
 			Get("https://api.github.com/repos/2dust/v2rayN/releases/latest")
 		if err != nil {
 			log.Println(err)
-		}
-		if response.StatusCode() == 200 {
+		} else if response.StatusCode() == http.StatusOK {
 			var data map[string]any
-			err := json.Unmarshal(response.Body(), &data)
-			if err != nil {
+			if err := json.Unmarshal(response.Body(), &data); err != nil {
 				log.Println(err)
-			} else {
-				vnVersion.Store("v2rayN/" + data["tag_name"].(string))
+			} else if tag, ok := data["tag_name"].(string); ok {
+				ua = "v2rayN/" + tag
 			}
 		}
-	}
-
-	go utils.SchedulerIntervalsTimer(func() {
-		defer func() { // 捕获panic
-			if r := recover(); r != nil {
-				log.Println("Recovered from panic:", r)
-			}
-		}()
-		// 保活cookie
-		getSvpAbshareDP1(true)
-	}, time.Minute*20)
-
-	/*go utils.SchedulerIntervalsTimer(func() { // 遍历并删除所有过期的条目
-		// 加写锁，因为我们要删除 map 中的元素
-		cacheMutex.Lock()
-		defer cacheMutex.Unlock()
-
-		now := time.Now()
-		for key, rc := range ipCounter {
-			// time.Now().After(rc.expiry) 检查当前时间是否晚于记录的过期时间
-			if now.After(rc.expiry) {
-				delete(ipCounter, key)
-			}
-		}
-	}, 30*time.Second)*/
+		vnVersion.Store(ua)
+	})
+	return vnVersion.Load().(string)
 }
 
-func getSvpGoroutine(wg *sync.WaitGroup, typ int, fun func() string) {
-	wg.Add(1) // WaitGroup 计数器数量
-	go func() {
-		defer func() {
-			wg.Done() // goroutine 结束时，计数器-1
-			if r := recover(); r != nil {
-				log.Println("捕获 panic:", r, string(debug.Stack()))
-				//if err, ok := r.(error); ok && strings.Contains(err.Error(), "403") {
-				t, b := smTime.Load(typ)
-				if b {
-					smTime.Store(typ, t.(time.Time).Add(time.Hour*3))
-				}
-				//}
-			}
-		}()
-		result := fun()
-		if result != "" && len(result) > 0 {
-			var builder strings.Builder
-			// 使用 Scanner 逐行读取
-			scanner := bufio.NewScanner(strings.NewReader(result))
-			isFirstLine := true
-			for scanner.Scan() {
-				line := scanner.Text()
-				u, err := url.Parse(strings.TrimSpace(line))
-				if err == nil {
-					scheme := strings.ToLower(u.Scheme)
-					// 判断 HTTP / HTTPS 是否为普通网页
-					if scheme == "http" || scheme == "https" {
-						// 如果有明确的 User 认证信息（如 http://user:pass@host:port）
-						// 或者有非默认端口且没有复杂 path（如 http://1.1.1.1:8080#备注）
-						isExplicitPort := (scheme == "http" && u.Port() != "" && u.Port() != "80") || (scheme == "https" && u.Port() != "" && u.Port() != "443")
-						hasAuth := u.User != nil
-						isFlatPath := u.Path == "" || u.Path == "/"
+// Source 表示一个 SVP 内容来源。
+type Source struct {
+	// Name 是来源名称，同时作为该来源结果缓存的键
+	Name string
+	// Fetch 抓取该来源的内容并返回按行分隔的文本
+	Fetch func(context.Context) (string, error)
+	// KeepAlive 可选，用于定期维持该来源的会话或 Cookie
+	KeepAlive func(context.Context) error
+}
 
-						if !isFlatPath || (!hasAuth && !isExplicitPort) {
-							continue
-						}
-					}
-				}
-				// 判断如果不包含 127.0.0.1 则写入 Builder
-				if !strings.Contains(line, "127.0.0.1") {
-					if !isFirstLine {
-						builder.WriteString("\n")
-					}
-					builder.WriteString(line)
-					isFirstLine = false
-				}
-			}
-			output := builder.String()
-			svpMapCache.Store(typ, output)
+// Aggregator 并发聚合多个来源的内容，按来源顺序合并去重并按 TTL 缓存结果。
+type Aggregator struct {
+	ttl     time.Duration
+	sources []Source
+
+	mu         sync.Mutex
+	cache      string
+	cachedAt   time.Time
+	refreshing bool
+	results    map[string]string
+}
+
+// NewAggregator 创建聚合器实例。
+//
+// ttl 为聚合结果缓存有效期；sources 为按合并顺序注册的来源列表。
+func NewAggregator(ttl time.Duration, sources ...Source) *Aggregator {
+	return &Aggregator{
+		ttl:     ttl,
+		sources: append([]Source(nil), sources...),
+		results: make(map[string]string, len(sources)),
+	}
+}
+
+// Get 返回聚合后经 base64 编码的内容。
+//
+// ctx 控制本次刷新中各来源请求的生命周期。TTL 内直接返回缓存；
+// 刷新进行中时返回旧缓存，没有缓存则返回 ErrRefreshing。
+func (a *Aggregator) Get(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	if a.cache != "" && time.Since(a.cachedAt) < a.ttl {
+		cached := a.cache
+		a.mu.Unlock()
+		return cached, nil
+	}
+	if a.refreshing {
+		cached := a.cache
+		a.mu.Unlock()
+		if cached != "" {
+			return cached, nil
 		}
-		log.Println("SVP ", typ, "结果：", strings.Count(result, "\n"))
+		return "", ErrRefreshing
+	}
+	a.refreshing = true
+	a.mu.Unlock()
+
+	// 无论刷新成功与否都要释放单飞标记
+	defer func() {
+		a.mu.Lock()
+		a.refreshing = false
+		a.mu.Unlock()
 	}()
-}
 
-// GetSvpAll 获取SVP
-func GetSvpAll(id string) string {
-	// 判断时间是否过期
-	t := setSvpCacheTime.Load()
-	if t != nil && !time.Now().After(t.(time.Time).Add(expiryDuration)) {
-		return svpCache.Load().(string)
-	}
-	// 防止并发请求
-	if reqSync.Load() {
-		return svpCache.Load().(string)
-	}
-	reqSync.Store(true)
-	defer reqSync.Store(false)
-
-	// errgroup.Group 可返回 error；任意 goroutine 出错会取消其余
 	var wg sync.WaitGroup
-	// 启动协程执行任务
-	getSvpGoroutine(&wg, 1, getSvpAbshareGit)
-	getSvpGoroutine(&wg, 2, getSvpAbshareDP)
-	getSvpGoroutine(&wg, 3, func() string {
-		return getSvpAbshareDP1(false)
-	})
-	// 密钥 (Base64)
-	/*base64Key := "plr4EY25bk1HbC6a+W76TQ=="
-	getSvpGoroutine(&wg, 4, func() string {
-		return getSvpYse("https://api.v2rayse.com/api/live", base64Key)
-	})
-	getSvpGoroutine(&wg, 5, func() string {
-		return getSvpYse("https://api.v2rayse.com/api/batch", base64Key)
-	})*/
-	//getSvpGoroutine(&wg, 6, func() string {
-	//	return getSvpYse1("https://v2rayse.com/live-node")
-	//})
-	getSvpGoroutine(&wg, 7, func() string {
-		return getSvpYse1("https://nodebuf.com/free-node")
-	})
-	getSvpGoroutine(&wg, 8, func() string {
-		// https://gitlab.com/zhifan999/fq
-		return getSvpUrlReg("https://raw.githubusercontent.com/wiki/Alvin9999-newpac/fanqiang/ss免费账号.md")
-	})
-	getSvpGoroutine(&wg, 9, func() string {
-		return getSvpUrlReg("https://raw.githubusercontent.com/wiki/Alvin9999-newpac/fanqiang/v2ray免费账号.md")
-	})
-	getSvpGoroutine(&wg, 9, func() string {
-		// https://github.com/mahdibland/V2RayAggregator/tree/master/sub/splitted
-		return getSvpUrlReg("https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/README.md")
-	})
-	getSvpGoroutine(&wg, 10, getSvpYouneed)
-	// 等待所有协程完成
+	for _, src := range a.sources {
+		wg.Add(1)
+		go func(src Source) {
+			defer wg.Done()
+			result, err := src.Fetch(ctx)
+			if err != nil {
+				log.Println("SVP 来源抓取失败", src.Name, err)
+				return
+			}
+			// 按旧聚合逻辑过滤普通网页链接与本地回环地址行
+			result = filterLines(result)
+			// 成功且非空才覆盖旧结果，空结果保留上次内容
+			if result == "" {
+				return
+			}
+			a.mu.Lock()
+			a.results[src.Name] = result
+			a.mu.Unlock()
+		}(src)
+	}
 	wg.Wait()
 
-	// 合并结果
-	joiner := utils.NewStringJoiner("\n")
-	svpMapCache.Range(func(key, value any) bool {
-		joiner.Add(value)
-		return true
-	})
-	// joiner.Add(getSvpGitAgg())
-
-	if joiner.Empty() {
-		panic("没有获取到内容")
+	// 按来源注册顺序拼接，保证输出顺序稳定
+	a.mu.Lock()
+	parts := make([]string, 0, len(a.sources))
+	for _, src := range a.sources {
+		if result := a.results[src.Name]; result != "" {
+			parts = append(parts, result)
+		}
 	}
-	finalResult := utils.RemoveDuplicateLines(joiner.String())
-	res := base64.StdEncoding.EncodeToString([]byte(finalResult))
-	svpCache.Store(res)
-	setSvpCacheTime.Store(time.Now())
-	return res
+	a.mu.Unlock()
+
+	merged := dedupeLines(strings.Join(parts, "\n"))
+	if merged == "" {
+		return "", ErrNoContent
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte(merged))
+	a.mu.Lock()
+	a.cache = encoded
+	a.cachedAt = time.Now()
+	a.mu.Unlock()
+	return encoded, nil
 }
 
-//func GetSvpAllHandler(clientIP string) string {
-//	now := time.Now()
+// StartKeepAlive 在后台定期对支持保活的来源执行保活。
 //
-//	cacheMutex.Lock()
-//	defer cacheMutex.Unlock()
+// ctx 用于在退出时终止后台保活任务。
+func (a *Aggregator) StartKeepAlive(ctx context.Context) {
+	go a.startKeepAlive(ctx, 20*time.Minute)
+}
+
+// startKeepAlive 立即执行一次保活，之后按 interval 定期执行。
 //
-//	counterEntry, exists := ipCounter[clientIP]
-//
-//	// 清理过期的计数（比如超过 3 分钟不请求就重置）
-//	if exists && now.After(counterEntry.expiry) {
-//		delete(ipCounter, clientIP)
-//		exists = false
-//	}
-//	var finalResult string
-//	if !exists { // IP不存在
-//		// 第一次请求
-//		ipCounter[clientIP] = RequestCounter{count: 1, expiry: now.Add(expiryDuration)}
-//		finalResult = svpCache.Load().(string)
-//	} else { // IP存在
-//		// 第二次请求
-//		finalResult = getSvpAll()
-//		// 处理完后重置，下次再访问又是“第一次”
-//		delete(ipCounter, clientIP)
-//	}
-//
-//	// 第一次访问：检查缓存
-//	/*if val, ok := cache.Load(clientIP); ok {
-//		return val, nil
-//	}*/
-//
-//	// 首次加载：确保只执行一次
-//	/*once, _ := cacheOnce.LoadOrStore(clientIP, &sync.Once{})
-//	once.(*sync.Once).Do(func() {
-//		cache.Store(clientIP, getSvpAll())
-//	})*/
-//
-//	return finalResult
-//}
-
-// FetchProtocolPattern 从 GitHub 获取最新的 Global.cs 并返回正则表达式字符串
-// token 可选：若频繁调用可传入 GitHub Personal Access Token 避免 60次/小时 速率限制，不需要传 "" 即可
-func FetchProtocolPattern(token string) (string, error) {
-	apiURL := "https://api.github.com/repos/2dust/v2rayN/contents/v2rayN/ServiceLib/Global.cs?ref=master"
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	req, err := http.NewRequest("GET", apiURL, nil)
-	if err != nil {
-		return "", fmt.Errorf("创建请求失败: %w", err)
-	}
-
-	// GitHub API 必备请求头
-	req.Header.Set("User-Agent", "Go-Protocol-Extractor")
-	// 直接获取原始纯文本内容，避免解析 JSON 和 base64 解码
-	req.Header.Set("Accept", "application/vnd.github.raw")
-
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("请求 GitHub API 失败: %w", err)
-	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			log.Print(err)
-		}
-	}(resp.Body)
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("GitHub API 响应异常 (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-
-	contentBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("读取响应内容失败: %w", err)
-	}
-
-	// 从 Global.cs 文本中提取所有 ProtocolShare 相关的协议名（已去掉 ://）
-	var protocols []string
-	content := string(contentBytes)
-	seen := make(map[string]bool)
-
-	addProto := func(p string) {
-		p = strings.TrimSpace(p)
-		if p != "" && !seen[p] {
-			seen[p] = true
-			protocols = append(protocols, p)
+// ctx 用于终止循环；interval 为保活间隔。
+func (a *Aggregator) startKeepAlive(ctx context.Context, interval time.Duration) {
+	a.keepAliveOnce(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.keepAliveOnce(ctx)
 		}
 	}
+}
 
-	// 1. 匹配常量定义，如: public const string Hysteria2ProtocolShare = "hy2://";
-	constRegex := regexp.MustCompile(`const\s+string\s+\w*Protocol\w*\s*=\s*"([^"]+)://"`)
-	for _, m := range constRegex.FindAllStringSubmatch(content, -1) {
-		if len(m) > 1 {
-			addProto(m[1])
+// keepAliveOnce 依次调用所有配置了 KeepAlive 的来源，单个失败仅记录日志。
+//
+// ctx 传递给各来源的保活函数。
+func (a *Aggregator) keepAliveOnce(ctx context.Context) {
+	for _, src := range a.sources {
+		if src.KeepAlive == nil {
+			continue
+		}
+		if err := src.KeepAlive(ctx); err != nil {
+			log.Println("SVP 保活失败", src.Name, err)
 		}
 	}
+}
 
-	// 2. 匹配 ProtocolShares 字典块内部的 "xxx://"
-	dictBlockRegex := regexp.MustCompile(`ProtocolShares\s*=\s*new[^{]*\{([\s\S]*?)\};`)
-	if dictBlock := dictBlockRegex.FindStringSubmatch(content); len(dictBlock) > 1 {
-		itemRegex := regexp.MustCompile(`"([^"]+)://"`)
-		for _, m := range itemRegex.FindAllStringSubmatch(dictBlock[1], -1) {
-			if len(m) > 1 {
-				addProto(m[1])
+// filterLines 过滤来源内容中的无用行：
+// http/https 普通网页链接（非扁平路径，或既无认证信息也无非默认端口）整行丢弃，
+// 包含 127.0.0.1 的行丢弃，其余协议行保持不变。
+//
+// text 为来源返回的多行文本。
+func filterLines(text string) string {
+	var builder strings.Builder
+	isFirstLine := true
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	for scanner.Scan() {
+		line := scanner.Text()
+		u, err := url.Parse(strings.TrimSpace(line))
+		if err == nil {
+			scheme := strings.ToLower(u.Scheme)
+			// 判断 HTTP / HTTPS 是否为普通网页
+			if scheme == "http" || scheme == "https" {
+				// 有明确的 User 认证信息（如 http://user:pass@host:port）
+				// 或者有非默认端口且没有复杂 path（如 http://1.1.1.1:8080#备注）
+				isExplicitPort := (scheme == "http" && u.Port() != "" && u.Port() != "80") ||
+					(scheme == "https" && u.Port() != "" && u.Port() != "443")
+				hasAuth := u.User != nil
+				isFlatPath := u.Path == "" || u.Path == "/"
+				if !isFlatPath || (!hasAuth && !isExplicitPort) {
+					continue
+				}
 			}
 		}
+		if !strings.Contains(line, "127.0.0.1") {
+			if !isFirstLine {
+				builder.WriteString("\n")
+			}
+			builder.WriteString(line)
+			isFirstLine = false
+		}
 	}
-	if len(protocols) == 0 {
-		return "", fmt.Errorf("未在源码中解析到任何协议定义")
-	}
+	return builder.String()
+}
 
-	var escaped []string
-	for _, p := range protocols {
-		// 对 "+" 等正则特殊符号做转义（如 naive+https 转为 naive\+https）
-		escaped = append(escaped, regexp.QuoteMeta(p))
+// dedupeLines 按行去重并跳过空行，保留首次出现的顺序。
+//
+// text 为待去重的多行文本。
+func dedupeLines(text string) string {
+	lines := strings.Split(text, "\n")
+	seen := make(map[string]bool, len(lines))
+	result := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line != "" && !seen[line] {
+			seen[line] = true
+			result = append(result, line)
+		}
 	}
-	// 将提取出的协议名列表组装为已转义的正则模式串
-	return fmt.Sprintf("(?i)(%s)://\\S+", strings.Join(escaped, "|")), nil
+	return strings.Join(result, "\n")
+}
+
+// randomLower 生成指定长度的随机纯小写字母字符串。
+//
+// n 为目标长度。
+func randomLower(n int) string {
+	const letters = "abcdefghijklmnopqrstuvwxyz"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = letters[rand.IntN(len(letters))]
+	}
+	return string(b)
+}
+
+// randomMixed 生成指定长度的随机大小写混合字母字符串。
+//
+// n 为目标长度。
+func randomMixed(n int) string {
+	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = letters[rand.IntN(len(letters))]
+	}
+	return string(b)
+}
+
+// defaultAggregator 是包级默认聚合器，按固定顺序注册五个 SVP 来源。
+var defaultAggregator = NewAggregator(3*time.Minute,
+	Source{Name: "abshare-git", Fetch: getSvpAbshareGit},
+	Source{Name: "abshare-dp", Fetch: getSvpAbshareDP},
+	Source{
+		Name:  "abshare-dp1",
+		Fetch: func(ctx context.Context) (string, error) { return getSvpAbshareDP1(ctx, false) },
+		KeepAlive: func(ctx context.Context) error {
+			_, err := getSvpAbshareDP1(ctx, true)
+			return err
+		},
+	},
+	Source{
+		Name: "url-reg",
+		Fetch: func(ctx context.Context) (string, error) {
+			// https://github.com/mahdibland/V2RayAggregator/tree/master/sub/splitted
+			return getSvpUrlReg(ctx, "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/README.md")
+		},
+	},
+	Source{Name: "youneed", Fetch: getSvpYouneed},
+)
+
+// GetSvpAll 使用默认聚合器获取 base64 编码的 SVP 内容。
+//
+// ctx 控制刷新请求的生命周期。
+func GetSvpAll(ctx context.Context) (string, error) {
+	return defaultAggregator.Get(ctx)
+}
+
+// StartSvpTasks 在后台启动默认聚合器的保活任务。
+//
+// ctx 用于在退出时终止后台任务。
+func StartSvpTasks(ctx context.Context) {
+	defaultAggregator.StartKeepAlive(ctx)
 }

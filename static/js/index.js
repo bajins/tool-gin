@@ -16,6 +16,32 @@ import string from "./utils/string.js";
 
 
 /**
+ * 统一展示 Ajax 失败信息
+ * Moba 分支使用 responseType=BLOB，非 2xx 时 xhr.response 为 Blob，需用 FileReader 读取其中的 JSON 消息
+ *
+ * @param xhr XMLHttpRequest 对象
+ * @param fallback 无法解析服务端消息时显示的兜底文案
+ */
+function showAjaxError(xhr, fallback) {
+    const show = (msg) => layer.msg(msg || fallback, {icon: 5});
+    const response = xhr.response;
+    if (response instanceof Blob) {
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                show(JSON.parse(reader.result).message);
+            } catch (e) {
+                show(fallback);
+            }
+        };
+        reader.readAsText(response, 'UTF-8');
+        return;
+    }
+    show((xhr.responseJSON && xhr.responseJSON.message) || fallback);
+}
+
+
+/**
  * 监听窗口变化
  */
 $(function () {
@@ -132,8 +158,7 @@ window.getKey = function getKey() {
                 log.info(result);
             },
             error: (xhr, status, error) => {
-                console.log(error)
-                layer.msg(error, {icon: 5});
+                showAjaxError(xhr, "获取key失败");
             }
         });
     } else {
@@ -178,7 +203,8 @@ window.getKey = function getKey() {
                     //提示层
                     layer.msg(result.message, {icon: 5});
                 }
-            }
+            },
+            error: (xhr) => showAjaxError(xhr, "获取key失败")
         })
     }
 }
@@ -233,6 +259,10 @@ window.netSarangDownload = function netSarangDownload() {
                 //提示层
                 layer.msg(result.message, {icon: 5});
             }
+        },
+        error: (xhr) => {
+            layer.close(index);
+            showAjaxError(xhr, "获取下载地址失败");
         }
     })
 }
@@ -305,7 +335,7 @@ window.beautifyCode = function beautifyCode() {
  */
 function onlineBeautifier(code) {
     $.ajax({
-        url: "/nginx-format-py",
+        url: "/nginx-format",
         type: "POST",
         data: {code: code},
         contentType: "application/x-www-form-urlencoded; charset=UTF-8",
@@ -316,9 +346,10 @@ function onlineBeautifier(code) {
                 beautifySuccess(result.data.contents);
             } else {
                 //提示层
-                layer.msg(result.msg, {icon: 5});
+                layer.msg(result.message, {icon: 5});
             }
-        }
+        },
+        error: (xhr) => showAjaxError(xhr, "格式化失败")
     })
 }
 

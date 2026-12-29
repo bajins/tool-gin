@@ -3,159 +3,94 @@ package mailtm
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"strconv"
+	"net/http"
+	"time"
 )
 
+// Message 表示 mail.tm 中的一封邮件。
 type Message struct {
-	ID          string       `json:"id"`
-	From        Adressee     `json:"from"`
-	To          []Adressee   `json:"to"`
-	Subject     string       `json:"subject"`
-	Intro       string       `json:"intro"`
-	Seen        bool         `json:"seen"`
-	IsDeleted   bool         `json:"isDeleted"`
-	Size        int          `json:"size"`
-	Text        string       `json:"text"`
-	HTML        []string     `json:"html"`
-	Attachments []Attachment `json:"attachments"`
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+	Intro   string `json:"intro"`
+	Text    string `json:"text"`
 }
 
-type Adressee struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-}
-
-type Attachment struct {
-	Id               string `json:"id"`
-	Filename         string `json:"filename"`
-	ContentType      string `json:"contentType"`
-	Disposition      string `json:"disposition"`
-	TransferEncoding string `json:"transferEncoding"`
-	Related          bool   `json:"related"`
-	Size             int    `json:"size"`
-	DownloadURL      string `json:"downloadUrl"`
-}
-
-func (account *Account) MessagesAt(page int) ([]Message, error) {
-	var data map[string][]Message
-	URI := URI_MESSAGES + "?page=" + strconv.Itoa(page)
-	request := requestData{
-		uri:    URI,
-		method: "GET",
-		bearer: account.bearer,
-	}
-	response, err := makeRequest(request)
+// WaitMessage 记录当前最新邮件 ID，随后按 pollInterval 轮询，发现新邮件后返回其详情。
+// ctx 控制等待时长；到期或被取消时返回 ctx.Err()。
+func (a *Account) WaitMessage(ctx context.Context) (Message, error) {
+	lastID, err := a.latestMessageID(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if response.code != 200 {
-		return nil, errors.New("failed to get messages")
-	}
-	json.Unmarshal(response.body, &data)
-	messages := data["hydra:member"]
-	for i, _ := range messages {
-		msg, err := account.MessageById(messages[i].ID)
-		if err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return Message{}, ctx.Err()
 		}
-		messages[i] = msg
-	}
-	return messages, nil
-}
-
-func (account *Account) MessageById(id string) (Message, error) {
-	var msg Message
-	URI := URI_MESSAGES + "/" + id
-	request := requestData{
-		uri:    URI,
-		method: "GET",
-		bearer: account.bearer,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
 		return Message{}, err
 	}
-	if response.code != 200 {
-		return Message{}, errors.New("failed to get message")
-	}
-	json.Unmarshal(response.body, &msg)
-	return msg, nil
-}
-
-func (account *Account) MessagesChan(ctx context.Context) <-chan Message {
-	msgChan := make(chan Message)
-	go func() {
-		lastMsg, _ := account.LastMessage()
-		lastMsgId := lastMsg.ID
-	loop:
-		for {
-			select {
-			case <-ctx.Done():
-				close(msgChan)
-				break loop
-			default:
-			}
-			msg, err := account.LastMessage()
+	ticker := time.NewTicker(a.client.pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return Message{}, ctx.Err()
+		case <-ticker.C:
+			id, err := a.latestMessageID(ctx)
 			if err != nil {
+				// ctx 结束时优先返回 ctx.Err()，便于调用方用 errors.Is 判断超时/取消
+				if ctx.Err() != nil {
+					return Message{}, ctx.Err()
+				}
+				// 账号失效错误需要向上传递，以便上层重建账号
+				if IsAccountInvalid(err) {
+					return Message{}, err
+				}
+				// 其余临时错误（网络波动等）继续轮询
 				continue
 			}
-			if msg.ID != lastMsgId {
-				msgChan <- msg
-				lastMsgId = msg.ID
+			if id == "" || id == lastID {
+				continue
 			}
+			message, err := a.getMessage(ctx, id)
+			if err != nil {
+				if ctx.Err() != nil {
+					return Message{}, ctx.Err()
+				}
+				return Message{}, err
+			}
+			return message, nil
 		}
-	}()
-	return msgChan
+	}
 }
 
-func (account *Account) LastMessage() (Message, error) {
-	msgs, err := account.MessagesAt(1)
+// latestMessageID 查询第一页邮件列表并返回最新一封的 ID，列表为空时返回空字符串。
+// ctx 控制请求生命周期。
+func (a *Account) latestMessageID(ctx context.Context) (string, error) {
+	_, data, err := a.client.do(ctx, http.MethodGet, pathMessages+"?page=1", nil, a.bearer)
+	if err != nil {
+		return "", err
+	}
+	var list struct {
+		Member []struct {
+			ID string `json:"id"`
+		} `json:"hydra:member"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return "", err
+	}
+	if len(list.Member) == 0 {
+		return "", nil
+	}
+	return list.Member[0].ID, nil
+}
+
+// getMessage 按 ID 获取邮件详情。
+// ctx 控制请求生命周期，id 为邮件 ID。
+func (a *Account) getMessage(ctx context.Context, id string) (Message, error) {
+	_, data, err := a.client.do(ctx, http.MethodGet, pathMessages+"/"+id, nil, a.bearer)
 	if err != nil {
 		return Message{}, err
 	}
-	if len(msgs) == 0 {
-		return Message{}, errors.New("no messages")
+	var msg Message
+	if err := json.Unmarshal(data, &msg); err != nil {
+		return Message{}, err
 	}
-	return msgs[0], nil
-}
-
-func (account *Account) DeleteMessage(id string) error {
-	URI := URI_MESSAGES + "/" + id
-	request := requestData{
-		uri:    URI,
-		method: "DELETE",
-		bearer: account.bearer,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
-		return err
-	}
-	if response.code == 404 {
-		return errors.New("message with id " + id + " was not found")
-	}
-	if response.code != 204 {
-		return errors.New("failed to delete message")
-	}
-	return nil
-}
-
-func (account *Account) MarkMessage(id string) error {
-	URI := URI_MESSAGES + "/" + id
-	request := requestData{
-		uri:    URI,
-		method: "PATCH",
-		bearer: account.bearer,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
-		return err
-	}
-	if response.code == 404 {
-		return errors.New("message with id " + id + " was not found")
-	}
-	if response.code != 200 {
-		return errors.New("failed to mark message")
-	}
-	return nil
+	return msg, nil
 }

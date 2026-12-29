@@ -3,7 +3,6 @@ package reptile
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
-	"golang.org/x/net/html"
 )
 
 /*
@@ -25,13 +23,13 @@ import (
 脚本读取十六进制字符串，使用第一个字节作为密钥，对后续所有字节进行 XOR 解密，还原出原始的电子邮件地址。
 最后，用解密后的邮件地址替换掉页面上的占位标签。
 */
-const (
-	// Cloudflare's email protection path prefix
-	cfEmailProtectionPath = "/cdn-cgi/l/email-protection#"
-	// The class name for email-protected elements
-	cfEmailClassName = "__cf_email__"
-	// The data attribute holding the encoded email
-	cfDataAttribute = "data-cfemail"
+var (
+	// cfEmailLinkRegex 匹配带 data-cfemail 属性的完整 <a> 标签，捕获其中的十六进制编码串
+	cfEmailLinkRegex = regexp.MustCompile(`<a [^>]*data-cfemail="([a-f0-9]+)"[^>]*>.*?</a>`)
+	// lastUpdateTimeRegex 匹配页面中的"最后更新时间"文本
+	lastUpdateTimeRegex = regexp.MustCompile(`最后更新时间:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
+	// markdownURLRegex 匹配 Markdown 行内的 http(s) URL
+	markdownURLRegex = regexp.MustCompile(`https?://[^\s)"\]]+`)
 )
 
 // decodeCfEmail decodes a Cloudflare-encoded hexadecimal string into an email address.
@@ -66,100 +64,13 @@ func decodeCfEmail(encodedString string) (string, error) {
 	return string(decodedBytes), nil
 }
 
-// processNode recursively traverses the HTML tree, finds protected emails, and decodes them.
-// This function replaces the JS functions `c`, `o`, `a`, and `i`.
-func processNode(n *html.Node) {
-	if n.Type == html.ElementNode {
-		// Case 1: Handle <a> tags with protected href
-		// Corresponds to JS function `c`
-		if n.Data == "a" {
-			for i, attr := range n.Attr {
-				if attr.Key == "href" && strings.HasPrefix(attr.Val, cfEmailProtectionPath) {
-					encodedString := strings.TrimPrefix(attr.Val, cfEmailProtectionPath)
-					if decodedEmail, err := decodeCfEmail(encodedString); err == nil {
-						// Replace the attribute value
-						n.Attr[i].Val = "mailto:" + decodedEmail
-					}
-				}
-			}
-		}
-
-		// Case 2: Handle elements with data-cfemail attribute
-		// Corresponds to JS function `o`
-		isCfEmailElement := false
-		var encodedString string
-		for _, attr := range n.Attr {
-			if attr.Key == "class" && strings.Contains(attr.Val, cfEmailClassName) {
-				isCfEmailElement = true
-			}
-			if attr.Key == cfDataAttribute {
-				encodedString = attr.Val
-			}
-		}
-
-		if isCfEmailElement && encodedString != "" {
-			if decodedEmail, err := decodeCfEmail(encodedString); err == nil {
-				// Create a new text node with the decoded email
-				textNode := &html.Node{
-					Type: html.TextNode,
-					Data: decodedEmail,
-				}
-				// Replace the protected element with the new text node
-				if n.Parent != nil {
-					n.Parent.InsertBefore(textNode, n)
-					n.Parent.RemoveChild(n)
-				}
-			}
-		}
-	}
-
-	// Recurse for all children
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		processNode(c)
-	}
-}
-
-// DecodeCloudflareEmails takes an HTML string as input and returns a version
-// with all Cloudflare-protected emails decoded.
-func DecodeCloudflareEmails(htmlContent string) (string, error) {
-	doc, err := html.Parse(strings.NewReader(htmlContent))
-	if err != nil {
-		return "", fmt.Errorf("failed to parse HTML: %w", err)
-	}
-
-	processNode(doc)
-
-	var buf bytes.Buffer
-	if err := html.Render(&buf, doc); err != nil {
-		return "", fmt.Errorf("failed to render HTML: %w", err)
-	}
-
-	// html.Render adds <html><head></head><body>...</body></html> wrappers,
-	// which we might not want if the input was a fragment.
-	// This is a simple way to strip them for cleaner output.
-	output := buf.String()
-	output = strings.TrimPrefix(output, "<html><head></head><body>")
-	output = strings.TrimSuffix(output, "</body></html>")
-
-	return output, nil
-}
-
 // processSvpLinks finds all Cloudflare-protected links in a block of text
 // and replaces them with the decoded content.
 // This version is much simpler as it uses regex for this specific text format.
 func processSvpLinks(text string) (string, error) {
-	// This regex finds the entire <a> tag but specifically captures
-	// the content of the `data-cfemail` attribute.
-	// <a ... data-cfemail="<CAPTURE THIS>" ...> ... </a>
-	re := regexp.MustCompile(`<a [^>]*data-cfemail="([a-f0-9]+)"[^>]*>.*?</a>`)
-
-	// ReplaceAllStringFunc finds all matches and calls a function to get the replacement string.
-	// This is very efficient for this kind of task.
-	processedText := re.ReplaceAllStringFunc(text, func(match string) string {
-		// `FindStringSubmatch` returns the full match and all captured groups.
-		// submatches[0] is the full match (the whole <a> tag)
-		// submatches[1] is the first captured group (the hex string)
-		submatches := re.FindStringSubmatch(match)
+	processedText := cfEmailLinkRegex.ReplaceAllStringFunc(text, func(match string) string {
+		// submatches[0] 为完整标签，submatches[1] 为捕获的十六进制编码串
+		submatches := cfEmailLinkRegex.FindStringSubmatch(match)
 		if len(submatches) < 2 {
 			// This should not happen if the regex matched, but it's a safe check.
 			return match
@@ -179,62 +90,54 @@ func processSvpLinks(text string) (string, error) {
 	return processedText, nil
 }
 
-// ParseSvpHtml 解析HTML并解析SVP邮件后获取URL
-func ParseSvpHtml(htmlContent []byte) string {
+// parseSvpHtml 解析HTML并解析SVP邮件后获取URL。
+//
+// htmlContent 为页面原始 HTML 字节；返回解码后的文本内容，解析或请求失败时返回错误。
+func parseSvpHtml(htmlContent []byte) (string, error) {
 	// 解析HTML
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(htmlContent))
 	if err != nil {
-		panic(err.Error())
+		return "", err
 	}
 	// 找到最后一个pre
 	pre := doc.Find(`pre`).Last()
 	if pre.Length() > 0 {
-		ret, err := pre.Html()
-		if err != nil {
-			log.Printf("An error occurred: %v\n", err)
-		}
-		// 解析HTML
-		doc, err = goquery.NewDocumentFromReader(bytes.NewReader([]byte(ret)))
-		if err == nil {
-			ret = doc.Text()
-		}
+		ret := pre.Text()
 		if urlRegex.MatchString(ret) {
-			client := resty.New()
-			client.SetHeader("User-Agent", vnVersion.Load().(string))
+			client := resty.New().SetTimeout(svpRequestTimeout)
+			client.SetHeader("User-Agent", userAgent())
 			resp, err := client.R().Get(ret)
 			if err != nil {
-				panic(err.Error())
+				return "", err
 			}
 			if resp.IsError() {
-				panic(errors.New(fmt.Sprintf("请求错误，url：%v，响应状态: %v，响应内容：%v\n", ret, resp.Status(), string(resp.Body()))))
+				return "", fmt.Errorf("请求错误，url：%v，响应状态: %v，响应内容：%v", ret, resp.Status(), string(resp.Body()))
 			}
 			dbuf := make([]byte, base64.StdEncoding.DecodedLen(len(resp.Body())))
 			n, err := base64.StdEncoding.Decode(dbuf, resp.Body())
 			if err != nil {
-				panic(err.Error())
+				return "", err
 			}
-			return string(dbuf[:n])
+			return string(dbuf[:n]), nil
 		}
 		decodedHTML, err := processSvpLinks(ret)
 		if err != nil {
-			log.Fatalf("An error occurred: %v", err)
-		} else {
-			// 解析HTML
-			doc, err = goquery.NewDocumentFromReader(bytes.NewReader([]byte(decodedHTML)))
-			if err != nil {
-				panic(err.Error())
-			}
-			return doc.Text()
+			log.Printf("An error occurred: %v", err)
+			return "", nil
 		}
+		// 解析HTML
+		doc, err = goquery.NewDocumentFromReader(bytes.NewReader([]byte(decodedHTML)))
+		if err != nil {
+			return "", err
+		}
+		return doc.Text(), nil
 	}
-	return ""
+	return "", nil
 }
 
-// isLatestTime 判断是否是最新的时间
+// isLatestTime 判断页面内容是否比上次见到的更新；无时间标记或解析失败时视为最新
 func isLatestTime(tp int, text string) bool {
-	re := regexp.MustCompile(`最后更新时间:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})`)
-
-	matches := re.FindStringSubmatch(text)
+	matches := lastUpdateTimeRegex.FindStringSubmatch(text)
 	if len(matches) < 2 {
 		return true
 	}
@@ -247,20 +150,12 @@ func isLatestTime(tp int, text string) bool {
 	if err != nil {
 		return true
 	}
-	return isLatestTimeSimple(tp, parsedTime)
-}
 
-func isLatestTimeSimple(tp int, parsedTime time.Time) bool {
 	value, ok := smTime.Load(tp)
-	if ok {
-		if parsedTime.After(value.(time.Time)) {
-			smTime.Store(tp, parsedTime)
-		} else {
-			return false
-		}
-	} else {
-		smTime.Store(tp, parsedTime)
+	if ok && !parsedTime.After(value.(time.Time)) {
+		return false
 	}
+	smTime.Store(tp, parsedTime)
 	return true
 }
 
@@ -270,9 +165,6 @@ func extractLinksFromSection(content, sectionName string) []string {
 	lines := strings.Split(content, "\n")
 	var links []string
 	inSection := false
-
-	// 匹配 http 或 https 开头的链接
-	urlRegex := regexp.MustCompile(`https?://[^\s)"\]]+`)
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -290,7 +182,7 @@ func extractLinksFromSection(content, sectionName string) []string {
 
 		if inSection {
 			// 提取行内的 URL
-			matches := urlRegex.FindAllString(trimmed, -1)
+			matches := markdownURLRegex.FindAllString(trimmed, -1)
 			for _, match := range matches {
 				links = append(links, match)
 			}
@@ -305,7 +197,7 @@ func youneedTodayLinks() []string {
 	now := time.Now()
 
 	// 日期部分: year, month (2位), day (2位)
-	year := fmt.Sprintf("%d", now.Year())
+	year := strconv.Itoa(now.Year())
 	month := fmt.Sprintf("%02d", now.Month())
 	day := fmt.Sprintf("%02d", now.Day())
 
@@ -313,7 +205,7 @@ func youneedTodayLinks() []string {
 	baseUrl := "https://node.freeclashnode.com/uploads"
 
 	var links []string
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		filename := fmt.Sprintf("%d-%s%s%s.txt", i, year, month, day)
 		fullUrl := fmt.Sprintf("%s/%s/%s/%s", baseUrl, year, month, filename)
 		links = append(links, fullUrl)

@@ -1,0 +1,6 @@
+server {
+    rewrite ^/a/(.*)$ /b/$1 last;
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

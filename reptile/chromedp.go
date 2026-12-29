@@ -15,198 +15,113 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"strings"
 	"time"
 	"tool-gin/utils"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
-// Apply 启动，建议在主入口处调用一次即可
+// newUndetectedContext 创建带反检测配置的浏览器上下文（替代 chromedp-undetected）
 //
-// context.Context部分不能抽离，否则会报 context canceled
-func Apply(debug bool) (context.Context, context.CancelFunc) {
-	// 创建缓存目录
-	//dir, err := os.MkdirTemp("", "chromedp-example")
-	//if err != nil {
-	//	panic(err)
-	//}
-	//defer os.RemoveAll(dir)
-
-	//dir, err := os.MkdirTemp("", "chromedp-example")
-	//if err != nil {
-	//	panic(err)
-	//}
-	//defer os.RemoveAll(dir)
+// 使用 headless 模式启动，并隐藏 navigator.webdriver 等自动化特征；
+// parent 为父上下文，用于取消浏览器会话。
+func newUndetectedContext(parent context.Context) (context.Context, context.CancelFunc) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		// 禁用GPU，不显示GUI
-		chromedp.DisableGPU,
+		// 移除 enable-automation 参数，避免 navigator.webdriver 暴露
+		chromedp.Flag("enable-automation", false),
+		// 关闭 Blink 的自动化控制特性
+		chromedp.Flag("disable-blink-features", "AutomationControlled"),
 		// 取消沙盒模式
 		chromedp.NoSandbox,
 		// 指定浏览器分辨率
-		//chromedp.WindowSize(1600, 900),
+		chromedp.WindowSize(1920, 1080),
 		// 设置UA，防止有些页面识别headless模式
 		chromedp.UserAgent(utils.UserAgent),
-		// 隐身模式启动
-		chromedp.Flag("incognito", true),
-		// 忽略证书错误
-		chromedp.Flag("ignore-certificate-errors", true),
-		// 窗口最大化
-		chromedp.Flag("start-maximized", true),
+		chromedp.Flag("lang", "zh-CN"),
+		chromedp.Flag("disable-application-cache", true), // 禁用应用缓存
 		// 不加载图片, 提升速度
 		chromedp.Flag("disable-images", true),
 		chromedp.Flag("blink-settings", "imagesEnabled=false"),
-		// 禁用扩展
-		chromedp.Flag("disable-extensions", true),
-		// 禁止加载所有插件
-		chromedp.Flag("disable-plugins", true),
-		// 禁用浏览器应用
-		chromedp.Flag("disable-software-rasterizer", true),
-		//chromedp.Flag("remote-debugging-port","9222"),
-		//chromedp.Flag("debuggerAddress","127.0.0.1:9222"),
-		chromedp.Flag("user-data-dir", "./.cache"),
-		//chromedp.Flag("excludeSwitches", "enable-automation"),
-		// 设置用户数据目录
-		//chromedp.UserDataDir(dir),
-		//chromedp.ExecPath("C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"),
-		//chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("disable-application-cache", true), // 禁用应用缓存
-		chromedp.Flag("disk-cache-dir", ""),              // 禁用磁盘缓存，可能会导致加载缓慢
-		chromedp.Flag("no-cache", true),                  // 禁用内存缓存，可能会导致加载缓慢
-		//chromedp.Flag("disable-gpu", true),
-		//chromedp.Flag("disable-gpu-compositing", true),
-		//chromedp.Flag("disable-gpu-sandbox", true),
-		//chromedp.Flag("disable-web-security", true),
-		//chromedp.Flag("disable-webgl", true),
-		//chromedp.Flag("disable-web-security-warnings", true),
-		//chromedp.Flag("disable-webgl2", true),
-		//chromedp.Flag("disable-web-security-csp", true),
-		//chromedp.Flag("disable-web-security-x-frame-options", true),
-		//chromedp.Flag("disable-web-security-x-frame-options-allow-from", true),
 	)
-	if debug {
-		opts = append(opts, chromedp.Flag("headless", false), chromedp.Flag("hide-scrollbars", false))
+	ctx, cancelAllocator := chromedp.NewExecAllocator(parent, opts...)
+	ctx, cancelContext := chromedp.NewContext(ctx, chromedp.WithLogf(log.Printf))
+	return ctx, func() {
+		cancelContext()
+		cancelAllocator()
 	}
-
-	ctx, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
-	// 自定义记录器
-	ctx, cancel = chromedp.NewContext(ctx, chromedp.WithLogf(log.Printf))
-	// 设置超时时间
-	ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
-	//ctx, cancel = context.WithCancel(ctx)
-	//if close {
-	//	defer cancel()
-	//}
-	return ctx, cancel
 }
 
-// 监听
-func listenForNetworkEvent(ctx context.Context) {
-	chromedp.ListenTarget(ctx, func(ev any) {
-		switch ev := ev.(type) {
-		case *network.EventResponseReceived:
-			resp := ev.Response
-			if len(resp.Headers) != 0 {
-				// log.Printf("received headers: %s", resp.Headers)
-				if strings.Index(resp.URL, ".ts") != -1 {
-					log.Printf("received headers: %s", resp.URL)
-				}
-			}
-		case *network.WebSocketResponse:
-			respH := ev.Headers
-			log.Println("WebSocketResponse", respH)
-		case *network.Cookie:
-			domain := ev.Domain
-			log.Println("Cookie", domain)
-		case *network.Headers:
-			log.Println("Headers", ev)
-		}
-		// other needed network Event
-	})
-}
+// runInBrowser 创建反检测浏览器上下文，执行页面操作后读取表达式结果。
+//
+// parent 为父上下文，单次浏览器会话限制在其下 30 秒内；url 为目标页面地址；
+// expr 为读取结果的 JavaScript 表达式；steps 为页面交互步骤。
+func runInBrowser(parent context.Context, url, expr string, steps ...chromedp.Action[chromedp.Void]) (string, error) {
+	// 整个浏览器会话限制在 30 秒内
+	parent, cancelTimeout := context.WithTimeout(parent, 30*time.Second)
+	defer cancelTimeout()
+	ctx, cancel := newUndetectedContext(parent)
+	defer cancel()
 
-// 任务 主要用来设置cookie ，获取登录账号后的页面
-func visitWeb(url string) chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.ActionFunc(func(ctxt context.Context) error { // 设置cookie
-			err := network.SetCookie("ASP.NET_SessionId", "这里是值").
-				WithExpires(new(cdp.TimeSinceEpoch(time.Now().Add(180 * 24 * time.Hour)))).
-				// 访问网站主体
-				WithDomain(url).
-				WithHTTPOnly(true).
-				Do(ctxt)
-			if err != nil {
-				return err
-			}
-			return nil
+	// 监听并自动关闭 JavaScript 对话框
+	startDialogHandler(ctx)
+
+	err := chromedp.Do(ctx, append([]chromedp.Action[chromedp.Void]{
+		// 注入反检测脚本，需在页面跳转前执行
+		AntiDetectionHeadless(),
+		chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+			// 禁用缓存
+			_, err := cdp.Call(ctx, t, network.SetCacheDisabled,
+				network.SetCacheDisabledParams{CacheDisabled: true})
+			return err
 		}),
-		// 页面跳转
-		chromedp.Navigate(url),
-	}
-}
-
-// 截图
-func Screenshot() chromedp.Tasks {
-	var buf []byte
-
-	task := chromedp.Tasks{
-		chromedp.CaptureScreenshot(&buf),
-		chromedp.ActionFunc(func(context.Context) error {
-			return os.WriteFile("testimonials.png", buf, 0644)
-		}),
-	}
-	/*if err := os.WriteFile("fullScreenshot.png", buf, 0644); err != nil {
-		log.Fatal("生成图片错误：", err)
-	}*/
-	return task
-}
-
-// 任务 主要执行翻页功能和或者html
-func DoCrawler(url string, res *string) chromedp.Tasks {
-	return chromedp.Tasks{
-		// 浏览器下载行为，注意设置顺序，如果不是第一个会失败
-		//page.SetDownloadBehavior(page.SetDownloadBehaviorBehaviorDeny),
-		network.Enable(),
-		//visitWeb(url),
-		//doCrawler(&res),
-		//Screenshot(),
 		// 跳转页面
 		chromedp.Navigate(url),
-		// 查找并等待可见
-		chromedp.WaitVisible(`body`, chromedp.ByQuery),
-		// 等待1秒
-		chromedp.Sleep(1 * time.Second),
-		// 点击元素
-		//chromedp.Click(`.pagination li:nth-last-child(4) a`, chromedp.BySearch),
-		// 读取HTML源码
-		chromedp.OuterHTML(`body`, res, chromedp.ByQuery),
-		//chromedp.Text(`.fusion-text h1`, res, chromedp.BySearch),
-		//chromedp.TextContent(`.fusion-text h1`, res, chromedp.BySearch),
-		chromedp.Title(res),
+	}, steps...)...)
+	if err != nil {
+		return "", fmt.Errorf("浏览器操作失败: %w", err)
 	}
+	res, err := chromedp.Run(ctx, chromedp.Evaluate[string](expr))
+	if err != nil {
+		return "", fmt.Errorf("获取结果失败: %w", err)
+	}
+	return res, nil
 }
 
-// 执行js
-// https://github.com/chromedp/chromedp/issues/256
-func EvalJS(js string) chromedp.Tasks {
-	var res *runtime.RemoteObject
-	return chromedp.Tasks{
-		chromedp.EvaluateAsDevTools(js, &res),
-		//chromedp.Evaluate(js, &res),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			b, err := res.Value.MarshalJSON()
+// startDialogHandler 自动接受页面弹出的 JavaScript 对话框
+//
+// ctx 浏览器上下文
+func startDialogHandler(ctx context.Context) {
+	dialogs := chromedp.Events(ctx, page.JavascriptDialogOpening)
+	go func() {
+		for ev, err := range dialogs {
 			if err != nil {
-				return err
+				// 上下文结束时订阅随之结束，属正常退出
+				if ctx.Err() == nil {
+					log.Println("监听对话框事件失败:", err)
+				}
+				return
 			}
-			fmt.Println("result: ", string(b))
-			return nil
-		}),
-	}
+			log.Printf("Alert 检测到: %s", ev.Message)
+			// 自动点击“确定”关闭弹窗
+			if _, err := chromedp.Call(ctx, page.HandleJavaScriptDialog,
+				page.HandleJavaScriptDialogParams{Accept: true}); err != nil {
+				log.Println("处理对话框失败:", err)
+			}
+		}
+	}()
+}
+
+// logAction 返回一个仅打印日志的浏览器动作
+//
+// msg 日志内容
+func logAction(msg string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(context.Context, *chromedp.Target) error {
+		log.Println(msg)
+		return nil
+	})
 }
 
 // see: https://intoli.com/blog/not-possible-to-block-chrome-headless/
@@ -221,7 +136,7 @@ const script = `(function(w, n, wn) {
 	// 通过原型删除该属性
 	delete navigator.__proto__.webdriver;
 	console.log(navigator.webdriver);
-	
+
 	// Pass the Plugins Length Test.
 	// Overwrite the plugins property to use a custom getter.
 	Object.defineProperty(n, 'plugins', {
@@ -233,7 +148,7 @@ const script = `(function(w, n, wn) {
 			{filename:'internal-nacl-plugin'}
 		],
 	});
-	
+
 	// Pass the Languages Test.
 	// Overwrite the plugins property to use a custom getter.
 	Object.defineProperty(n, 'languages', {
@@ -242,7 +157,7 @@ const script = `(function(w, n, wn) {
 
 	// store the existing descriptor
 	const elementDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-	
+
 	// redefine the property with a patched descriptor
 	Object.defineProperty(HTMLDivElement.prototype, 'offsetHeight', {
 	  ...elementDescriptor,
@@ -257,7 +172,7 @@ const script = `(function(w, n, wn) {
 	['height', 'width'].forEach(property => {
 	  // store the existing descriptor
 	  const imageDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, property);
-	
+
 	  // redefine the property with a patched descriptor
 	  Object.defineProperty(HTMLImageElement.prototype, property, {
 		...imageDescriptor,
@@ -271,7 +186,7 @@ const script = `(function(w, n, wn) {
 		},
 	  });
 	});
-	
+
 	// Pass the Chrome Test.
 	// We can mock this in as much depth as we need for the test.
 	w.chrome = {
@@ -280,7 +195,7 @@ const script = `(function(w, n, wn) {
 	window.navigator.chrome = {
 	  	runtime: {},
 	};
-	
+
 	// Pass the Permissions Test.
 	const originalQuery = wn.permissions.query;
 	return wn.permissions.query = (parameters) => (
@@ -291,17 +206,15 @@ const script = `(function(w, n, wn) {
 
 })(window, navigator, window.navigator);`
 
-// 反检测Headless
-// https://github.com/chromedp/chromedp/issues/396
-func AntiDetectionHeadless() chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			identifier, err := page.AddScriptToEvaluateOnNewDocument(script).Do(ctx)
-			if err != nil {
-				return err
-			}
-			fmt.Println("identifier: ", identifier.String())
-			return nil
-		}),
-	}
+// AntiDetectionHeadless 注入反检测脚本到每个新文档，需在页面跳转前执行
+func AntiDetectionHeadless() chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		res, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument,
+			page.AddScriptToEvaluateOnNewDocumentParams{Source: script})
+		if err != nil {
+			return err
+		}
+		fmt.Println("identifier: ", res.Identifier)
+		return nil
+	})
 }

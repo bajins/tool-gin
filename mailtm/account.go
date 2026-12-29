@@ -1,175 +1,94 @@
 package mailtm
 
 import (
+	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 )
 
-type Properties map[string]any
+const (
+	// randomCharset 是随机用户名与密码的字符集。
+	randomCharset = "abcdefghijklmnopqrstuvwxyz0123456789"
+	// credentialLength 是随机用户名与密码的长度。
+	credentialLength = 16
+)
 
+// Account 表示一个 mail.tm 临时邮箱账号。
 type Account struct {
-	address    string
-	password   string
-	bearer     string
-	properties Properties
+	client  *Client
+	address string
+	bearer  string
 }
 
-func (account *Account) Address() string {
-	return account.address
+// Address 返回邮箱地址。
+func (a *Account) Address() string {
+	return a.address
 }
 
-func (account *Account) Password() string {
-	return account.password
-}
-
-func (account *Account) Bearer() string {
-	return account.bearer
-}
-
-func (account *Account) Property(name string) (p any, ok bool) {
-	property, exists := account.properties[name]
-	return property, exists
-}
-
-func (account *Account) Delete() error {
-	URI := URI_ACCOUNTS + "/" + account.properties["id"].(string)
-	request := requestData{
-		uri:    URI,
-		method: "DELETE",
-		bearer: account.bearer,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
-		return err
-	}
-	if response.code != 204 {
-		return errors.New("failed to delete account")
-	}
-	return nil
-}
-
-type Options struct {
-	Domain   string
-	Username string
-	Password string
-}
-
-func NewAccount() (*Account, error) {
-	domains, err := AvailableDomains()
+// NewAccount 获取可用域名并注册新账号，再换取访问令牌。
+// ctx 控制整个注册流程的生命周期。
+func (c *Client) NewAccount(ctx context.Context) (*Account, error) {
+	_, data, err := c.do(ctx, http.MethodGet, pathDomains, nil, "")
 	if err != nil {
 		return nil, err
 	}
-	if len(domains) == 0 {
-		return nil, errors.New("no domains available")
+	var domains struct {
+		Member []struct {
+			Domain string `json:"domain"`
+		} `json:"hydra:member"`
 	}
-	return NewAccountWithOptions(Options{
-		Domain:   domains[0].Domain,
-		Username: generateString(16),
-		Password: generateString(16),
-	})
-}
-
-func Login(address string, password string) (*Account, error) {
-	id, token, err := GetIdAndToken(address, password)
-	if err != nil {
+	if err := json.Unmarshal(data, &domains); err != nil {
 		return nil, err
 	}
-	account, err := LoginWithIdAndToken(id, token)
-	if err != nil {
-		return nil, err
+	if len(domains.Member) == 0 || domains.Member[0].Domain == "" {
+		return nil, errors.New("mailtm: no domains available")
 	}
-	account.password = password
-	if violations, ok := account.Property("violations"); ok {
-		return nil, errors.New(violations.([]any)[0].(map[string]any)["message"].(string))
-	}
-	return account, nil
-}
-
-func LoginWithToken(token string) (*Account, error) {
-	account := new(Account)
-	request := requestData{
-		uri:    URI_ME,
-		method: "GET",
-		bearer: token,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
-		return nil, err
-	}
-	if response.code != 200 {
-		return nil, errors.New("failed to get account")
-	}
-	json.Unmarshal(response.body, &account.properties)
-	account.address = account.properties["address"].(string)
-	account.bearer = token
-	return account, nil
-}
-
-func GetIdAndToken(address string, password string) (string, string, error) {
-	data := map[string]string{
+	address := randomString(credentialLength) + "@" + domains.Member[0].Domain
+	password := randomString(credentialLength)
+	status, _, err := c.do(ctx, http.MethodPost, pathAccounts, map[string]string{
 		"address":  address,
 		"password": password,
-	}
-	body := make(map[string]any)
-	request := requestData{
-		uri:    URI_TOKEN,
-		method: "POST",
-		body:   data,
-	}
-	response, err := makeRequest(request)
-	if err != nil {
-		return "", "", err
-	}
-	if response.code != 200 {
-		return "", "", errors.New("failed to get id and token")
-	}
-	err = json.Unmarshal(response.body, &body)
-	if err != nil {
-		return "", "", err
-	}
-	return body["id"].(string), body["token"].(string), nil
-}
-
-func LoginWithIdAndToken(id string, token string) (*Account, error) {
-	account := new(Account)
-	uri := URI_ACCOUNTS + "/" + id
-	request := requestData{
-		uri:    uri,
-		method: "GET",
-		bearer: token,
-	}
-	response, err := makeRequest(request)
+	}, "")
 	if err != nil {
 		return nil, err
 	}
-	if response.code != 200 {
-		return nil, errors.New("failed to get account")
+	if status != http.StatusCreated {
+		return nil, fmt.Errorf("mailtm: create account status %d", status)
 	}
-	json.Unmarshal(response.body, &account.properties)
-	account.address = account.properties["address"].(string)
-	account.bearer = token
-	return account, nil
-}
-
-func NewAccountWithOptions(options Options) (*Account, error) {
-	address := options.Username + "@" + options.Domain
-	password := options.Password
-	data := map[string]string{
+	var token struct {
+		Token string `json:"token"`
+	}
+	_, data, err = c.do(ctx, http.MethodPost, pathToken, map[string]string{
 		"address":  address,
 		"password": password,
-	}
-	request := requestData{
-		uri:    URI_ACCOUNTS,
-		method: "POST",
-		body:   data,
-	}
-	response, err := makeRequest(request)
+	}, "")
 	if err != nil {
 		return nil, err
 	}
-	if response.code != 201 {
-		return nil, errors.New("failed to create an account")
+	if err := json.Unmarshal(data, &token); err != nil {
+		return nil, err
 	}
-	account, err := Login(address, password)
-	return account, err
+	if token.Token == "" {
+		return nil, errors.New("mailtm: empty token")
+	}
+	return &Account{
+		client:  c,
+		address: address,
+		bearer:  token.Token,
+	}, nil
+}
+
+// randomString 使用密码学安全随机数生成指定长度的字母数字串。
+// length 为返回字符串的长度。
+func randomString(length int) string {
+	buf := make([]byte, length)
+	// crypto/rand.Read 不会返回错误，失败时会直接 panic
+	_, _ = cryptorand.Read(buf)
+	for i, b := range buf {
+		buf[i] = randomCharset[int(b)%len(randomCharset)]
+	}
+	return string(buf)
 }

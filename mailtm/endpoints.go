@@ -1,10 +1,12 @@
 package mailtm
 
+// DefaultBaseURL 是 mail.tm 公共服务的基础地址。
+const DefaultBaseURL = "https://api.mail.tm"
+
+// mail.tm 接口路径（相对基础地址）。
 const (
-	URL          = "https://api.mail.tm"
-	URI_DOMAINS  = "https://api.mail.tm/domains"
-	URI_ACCOUNTS = "https://api.mail.tm/accounts"
-	URI_ME       = "https://api.mail.tm/me"
-	URI_MESSAGES = "https://api.mail.tm/messages"
-	URI_TOKEN    = "https://api.mail.tm/token"
+	pathDomains  = "/domains"
+	pathAccounts = "/accounts"
+	pathToken    = "/token"
+	pathMessages = "/messages"
 )
