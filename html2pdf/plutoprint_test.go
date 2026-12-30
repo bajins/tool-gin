@@ -1,7 +1,7 @@
 package html2pdf
 
-// PlutoPrint 测试集：运行时从 GitHub Releases 解析并下载 PlutoBook CLI 渲染真实页面样本，
-// 验证集成可用并输出 PDF。下载包缓存到 build/plutoprint-test/cache/；
+// PlutoPrint 测试集：用随附（linux/arm64）或运行时从 GitHub Releases 解析下载的 PlutoBook CLI
+// 渲染真实页面样本，验证集成可用并输出 PDF。下载包缓存到 build/plutoprint-test/cache/；
 // 平台无官方发布包、下载失败（如离线环境）时自动跳过，不参与正式编译与发布。
 
 import (
@@ -77,11 +77,28 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
+// plutoprintBundled 是随仓库提交的 PlutoBook CLI 相对路径。
+// 官方 Releases 无 linux/arm64 产物，该平台使用自行交叉编译的全静态单文件二进制。
+// 路径相对 html2pdf 包目录（go test 的工作目录）。
+var plutoprintBundled = map[string]string{
+	"linux/arm64": "testdata/plutoprint/linux-arm64/plutoprint",
+}
+
 // plutoprintCLIPath 返回当前平台可用的 PlutoBook CLI 绝对路径。
-// t 为当前测试；平台无官方发布包或发布包下载失败时调用 t.Skip 跳过测试。
+// t 为当前测试；随仓库分发的二进制缺失、平台无官方发布包或发布包下载失败时调用 t.Skip 跳过测试。
 func plutoprintCLIPath(t *testing.T) string {
 	t.Helper()
 	key := runtime.GOOS + "/" + runtime.GOARCH
+	if rel, ok := plutoprintBundled[key]; ok {
+		bin, err := filepath.Abs(rel)
+		if err != nil {
+			t.Fatalf("resolve bundled plutoprint binary %q: %v", rel, err)
+		}
+		if _, err := os.Stat(bin); err != nil {
+			t.Skipf("bundled plutoprint binary missing at %s (see testdata/plutoprint/README.md): %v", rel, err)
+		}
+		return makeExecutable(t, bin)
+	}
 	match, ok := plutoprintAssetMatchers[key]
 	if !ok {
 		t.Skipf("no plutoprint release available for %s", key)

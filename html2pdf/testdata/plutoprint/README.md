@@ -1,9 +1,8 @@
 # PlutoPrint 测试集
 
-本地测试资产：运行时从 [PlutoBook Releases](https://github.com/plutoprint/plutobook/releases/tag/v0.21.0)
-下载官方 CLI 渲染 `html2pdf/testdata/2.html`，作为 gopdfgo / folio 之外的对照引擎。
-**只用于测试，不参与 `go build`、`go:embed` 与正式发布二进制**（不引入 cgo，主程序零改动），
-仓库不提交任何二进制文件。
+本地测试资产：用随附（`linux/arm64`）或运行时从 [PlutoBook Releases](https://github.com/plutoprint/plutobook/releases)
+下载的官方 CLI 渲染 `html2pdf/testdata/2.html`，作为 gopdfgo / folio 之外的对照引擎。
+**只用于测试，不参与 `go build`、`go:embed` 与正式发布二进制**（不引入 cgo，主程序零改动）。
 
 ## 来源与版本
 
@@ -23,13 +22,15 @@
 
 - 解压后在目录树中按文件名查找 CLI（Windows 为 `html2pdf.exe`，Linux / macOS 为 `html2pdf`），不依赖各版本固定的目录结构。
 - 发布包解压到 `build/plutoprint-test/cache/<发布包名>/`（已被根 `.gitignore` 的 `build/` 忽略），后续直接复用缓存；解析结果记录在 `cache/<os>-<arch>.asset`，离线或 API 受限时回退到该缓存。
-- `linux/arm64`：PlutoBook Releases 没有官方发布包（只有本地交付包里的 portable 二进制），该平台测试自动 `t.Skip`；如需在 arm64 上测试，可从交付包 `plutoprint-arm64-portable` 自行放置或自行交叉构建。
+- `linux/arm64`：PlutoBook Releases 没有官方发布包，使用自行交叉编译的全静态单文件 `linux-arm64/plutoprint`（随仓库提交，49MB，SHA-256 `35a66a4f20accae77c1294f9452564f0ec5dba5b830c4aea09dd0022e6744b0c`，来自交付包 `bin/linux-arm64/plutoprint`）。
 
 ## 目录结构
 
 ```
 html2pdf/testdata/plutoprint/
-└── README.md                  # 本说明（仓库内不提交二进制，均运行时下载）
+├── README.md                  # 本说明
+└── linux-arm64/               # Linux aarch64（随仓库提交）
+    └── plutoprint             # 全静态单文件 CLI（第三方依赖全部静态嵌入，仅依赖 glibc ≥ 2.36）
 ```
 
 ## 用法
@@ -51,13 +52,14 @@ cd html2pdf
 ../build/plutoprint-test/html2pdf_linux_amd64.test -test.run '^TestPlutoprint' -test.v
 ```
 
-测试按 `GOOS/GOARCH` 选择发布包；平台无官方发布包、下载失败（如离线环境）或 Linux 缺少运行库时自动 `t.Skip`，
-不影响 `go test ./...` 在其他环境通过。
+测试按 `GOOS/GOARCH` 选择随附二进制（`linux/arm64`）或发布包（其他平台）；平台无可用二进制、
+下载失败（如离线环境）或 Linux 缺少运行库时自动 `t.Skip`，不影响 `go test ./...` 在其他环境通过。
 
 ## 平台运行条件
 
 - Windows amd64：无额外依赖，下载包自带 `fonts/`（字体仍取系统字体，如微软雅黑）。
 - Linux amd64：下载包内引擎已静态链接第三方依赖，仅需系统 `libstdc++`/`libgcc_s` 与 glibc ≥ 2.41（Debian 13 / Ubuntu 25.04+）；字体与 fontconfig 配置使用宿主系统（`/etc/fonts` 与系统字体）。
+- Linux arm64：随仓库提交的 `linux-arm64/plutoprint` 为全静态单文件，第三方依赖全部静态嵌入，仅依赖 glibc ≥ 2.36（Debian 12 / Ubuntu 24.04+）；字体与 fontconfig 配置使用宿主系统。
 - macOS arm64：下载包内为 `libplutobook.0.dylib`，CLI 通过 `@executable_path/../lib` 加载；字体与 fontconfig 配置使用宿主系统。
 - Linux / macOS 二进制需有执行位（测试会尝试自动 `chmod +x`）。
 
