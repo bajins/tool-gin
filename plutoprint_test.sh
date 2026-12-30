@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# PlutoPrint 测试集入口：用随附（ARM）或运行时自动下载（其他平台）的 PlutoBook CLI 渲染 html2pdf/testdata/2.html。
+# PlutoPrint 测试集入口：运行时自动下载 PlutoBook CLI 渲染 html2pdf/testdata/2.html。
 # 仅用于本地测试对照，不参与 tool-gin 正式编译与发布。
 #
 # 用法：

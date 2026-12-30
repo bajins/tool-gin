@@ -1,8 +1,8 @@
 package html2pdf
 
-// PlutoPrint 测试集：用随附或自动下载的 PlutoBook CLI 渲染真实页面样本，验证集成可用并输出 PDF。
-// ARM（linux/arm64）使用随仓库提交的二进制；其他平台在运行时从 GitHub Releases 下载并缓存到
-// build/plutoprint-test/cache/，下载失败（如离线环境）时自动跳过，不参与正式编译与发布。
+// PlutoPrint 测试集：运行时从 GitHub Releases 下载 PlutoBook CLI 并渲染真实页面样本，
+// 验证集成可用并输出 PDF。下载包缓存到 build/plutoprint-test/cache/；
+// 下载失败（如离线环境）或平台无官方发布包时自动跳过，不参与正式编译与发布。
 
 import (
 	"archive/tar"
@@ -44,13 +44,8 @@ type plutoprintRelease struct {
 	cli    string // 解压目录内 CLI 的相对路径
 }
 
-// plutoprintBundled 是随仓库提交的 PlutoBook CLI 相对路径（仅 ARM 平台）。
-// 路径相对 html2pdf 包目录（go test 的工作目录）。
-var plutoprintBundled = map[string]string{
-	"linux/arm64": "testdata/plutoprint/linux-arm64/plutoprint",
-}
-
-// plutoprintReleases 是非 ARM 平台按需下载的官方发布包。
+// plutoprintReleases 是各平台运行时下载的官方发布包。
+// PlutoBook Releases v0.21.0 仅提供 win-x64、linux-x64、macos-arm64 三个包，linux/arm64 无官方产物。
 var plutoprintReleases = map[string]plutoprintRelease{
 	"windows/amd64": {
 		asset:  "plutobook-0.21.0-win-x64.zip",
@@ -62,26 +57,21 @@ var plutoprintReleases = map[string]plutoprintRelease{
 		sha256: "c271692871dc5b697d3db73003e1062390c1b1f4b4703e86936d557affbcd23f",
 		cli:    "plutobook-linux-x64/tools/html2pdf",
 	},
+	"darwin/arm64": {
+		asset:  "plutobook-0.21.0-macos-arm64.tar.gz",
+		sha256: "9ebbd70584782ac63deb2a12051b73d689f36c8bdbf5daf075068ffd690f447a",
+		cli:    "plutobook-macos-arm64/tools/html2pdf",
+	},
 }
 
 // plutoprintCLIPath 返回当前平台可用的 PlutoBook CLI 绝对路径。
-// t 为当前测试；随仓库分发的二进制缺失、平台不支持或发布包下载失败时调用 t.Skip 跳过测试。
+// t 为当前测试；平台无官方发布包或发布包下载失败时调用 t.Skip 跳过测试。
 func plutoprintCLIPath(t *testing.T) string {
 	t.Helper()
 	key := runtime.GOOS + "/" + runtime.GOARCH
-	if rel, ok := plutoprintBundled[key]; ok {
-		bin, err := filepath.Abs(rel)
-		if err != nil {
-			t.Fatalf("resolve plutoprint binary %q: %v", rel, err)
-		}
-		if _, err := os.Stat(bin); err != nil {
-			t.Skipf("bundled plutoprint binary missing at %s (see testdata/plutoprint/README.md): %v", rel, err)
-		}
-		return makeExecutable(t, bin)
-	}
 	rel, ok := plutoprintReleases[key]
 	if !ok {
-		t.Skipf("plutoprint CLI not available for %s", key)
+		t.Skipf("no plutoprint release available for %s", key)
 	}
 	return makeExecutable(t, ensurePlutoprintRelease(t, rel))
 }
