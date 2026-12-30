@@ -65,9 +65,12 @@ bash go_pack_embed.sh
 
 `POST /webhook` 接收 GitHub、Gitea、Gogs、Forgejo、GitLab、Gitee、Bitbucket Cloud / Data Center、Azure DevOps 与 CODING 的 push 事件，自动识别平台并校验事件与签名后，将部署任务按仓库配置串行执行并记录日志。
 
-- 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`；每次请求都会重新读取配置，修改后无需重启服务。
-- 按仓库键（见下表）配置：`secret` 必填，`commands` 为通过 `sh` 依次执行的脚本列表，可选 `logfile`（默认 `webhook.log`）。
+- 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`；每次请求都会热加载配置，加载或校验失败时沿用上一份快照，修改后无需重启服务；启动时尝试加载并打印仓库列表，失败不阻止启动，收到请求时会重试。
+- 按仓库键（见下表）配置：`secret` 必填，`commands` 为通过 `sh` 依次执行的脚本列表，可选 `logfile`（默认 `webhook.log`，允许 `team/deploy.log` 这类相对子目录，禁止绝对路径、盘符与 `..`）。
 - 日志写入工作目录下 `logs/` 目录中的仓库日志文件。
+- 每条部署命令默认 10 分钟超时，可通过 `-webhook-timeout` 调整。
+- 部署队列容量 100，满时返回 429；服务关闭中返回 503。
+- 收到 `SIGINT`/`SIGTERM` 后先关闭 HTTP（含在途请求），再排空部署队列，两者共享 30s 预算。
 - 支持 JSON 请求体与表单 `payload` 字段（Gitea/Gogs 默认表单投递）。
 
 ### 平台支持
