@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -276,5 +277,96 @@ func TestQueueShutdownLogsDiscardedTasks(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "任务未执行：服务关闭") {
 		t.Fatalf("discard log missing: %s", data)
+	}
+}
+
+func TestQueueCommandTimeoutLogsAndContinues(t *testing.T) {
+	logDir := t.TempDir()
+	var mu sync.Mutex
+	var calls []string
+	q := NewQueue(logDir, func(ctx context.Context, path string) (string, error) {
+		mu.Lock()
+		calls = append(calls, path)
+		mu.Unlock()
+		if strings.HasSuffix(path, "slow.sh") {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return "ok", nil
+	}, fixedNow, Options{CommandTimeout: 20 * time.Millisecond})
+	if err := q.Enqueue(Task{Repo: "o/r", Logfile: "repo.log", Commands: []string{"slow.sh", "after.sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitQueueIdle(t, q)
+	mu.Lock()
+	got := len(calls)
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("calls = %d, want 2 (timeout must not stop later commands)", got)
+	}
+	data, err := os.ReadFile(filepath.Join(logDir, "repo.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := string(data)
+	if !strings.Contains(log, "部署超时") {
+		t.Fatalf("timeout log missing: %s", log)
+	}
+	if !strings.Contains(log, "部署成功：") || !strings.Contains(log, "after.sh") {
+		t.Fatalf("later command did not run: %s", log)
+	}
+}
+
+func TestQueueShutdownLogsInterruptedCommand(t *testing.T) {
+	logDir := t.TempDir()
+	started := make(chan struct{})
+	q := NewQueue(logDir, func(ctx context.Context, _ string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}, fixedNow, Options{})
+	mustEnqueue(t, q, "slow.sh")
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := q.Shutdown(ctx); err == nil {
+		t.Fatal("expected shutdown deadline error")
+	}
+	data, err := os.ReadFile(filepath.Join(logDir, "q.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "部署中断：服务关闭") {
+		t.Fatalf("interrupt log missing: %s", data)
+	}
+}
+
+func TestQueueCreatesLogFileSubdirectory(t *testing.T) {
+	logDir := t.TempDir()
+	q := NewQueue(logDir, func(context.Context, string) (string, error) { return "ok", nil }, fixedNow, Options{})
+	if err := q.Enqueue(Task{Repo: "o/r", Logfile: "team/deploy.log", Commands: []string{"a.sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitQueueIdle(t, q)
+	if _, err := os.Stat(filepath.Join(logDir, "team", "deploy.log")); err != nil {
+		t.Fatalf("nested log file not created: %v", err)
+	}
+}
+
+func TestShellRunnerAppliesWaitDelayToBackgroundProcess(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	script := filepath.Join(t.TempDir(), "bg.sh")
+	if err := os.WriteFile(script, []byte("sleep 5 &\necho done\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, err := newShellRunner()(context.Background(), script)
+	if err != nil {
+		t.Fatalf("err = %v, output = %q", err, out)
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("elapsed = %s; WaitDelay was not applied", elapsed)
 	}
 }

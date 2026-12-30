@@ -2,6 +2,8 @@
 // 队列基于带缓冲 channel：容量即任务上限，满时立即拒绝；
 // worker 在首次成功入队时启动，空闲队列不占 goroutine；
 // 关闭时排空队列，预算耗尽后中断在途命令并逐条记录被丢弃的任务。
+// 每条命令受 CommandTimeout 约束，超时、服务关闭与普通失败分开记录；
+// 默认 runner 通过 WaitDelay 防止遗留后台进程持有输出管道导致永久等待。
 package webhook
 
 import (
@@ -22,6 +24,9 @@ const (
 	defaultQueueCapacity = 100
 	// defaultCommandTimeout 是单条命令的默认超时时间。
 	defaultCommandTimeout = 10 * time.Minute
+	// commandWaitDelay 是命令退出后等待其输出管道关闭的上限，
+	// 超时后强制关闭管道，防止遗留后台进程拖住 Runner。
+	commandWaitDelay = 2 * time.Second
 )
 
 var (
@@ -82,17 +87,30 @@ type Queue struct {
 	wg sync.WaitGroup
 }
 
+// newShellRunner 返回默认脚本执行器：以 sh 执行脚本并返回合并输出。
+// 命令退出后最多再等 commandWaitDelay 让后台子进程释放输出管道；
+// 管道因超时被强制关闭时 Wait 返回 exec.ErrWaitDelay，
+// 此时命令本身已成功退出，按成功处理，避免遗留后台进程把部署误判为失败。
+func newShellRunner() Runner {
+	return func(ctx context.Context, scriptPath string) (string, error) {
+		cmd := exec.CommandContext(ctx, "sh", scriptPath)
+		cmd.WaitDelay = commandWaitDelay
+		output, err := cmd.CombinedOutput()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
+		return string(output), err
+	}
+}
+
 // NewQueue 创建串行任务队列，worker 在首次成功入队时才启动。
 // logDir 是日志目录，任务日志路径为 filepath.Join(logDir, task.Logfile)；
-// run 是脚本执行器，为 nil 时默认执行 "sh <path>" 并返回合并输出；
+// run 是脚本执行器，为 nil 时使用 newShellRunner；
 // now 是时钟函数，为 nil 时使用 time.Now；
 // opts 是队列容量与命令超时配置，零值字段使用默认值。
 func NewQueue(logDir string, run Runner, now func() time.Time, opts Options) *Queue {
 	if run == nil {
-		run = func(ctx context.Context, scriptPath string) (string, error) {
-			output, err := exec.CommandContext(ctx, "sh", scriptPath).CombinedOutput()
-			return string(output), err
-		}
+		run = newShellRunner()
 	}
 	if now == nil {
 		now = time.Now
@@ -183,35 +201,48 @@ func (q *Queue) Shutdown(ctx context.Context) error {
 
 // runTask 按顺序执行任务中的每条命令并写入日志。
 // task 是当前消费的部署任务；单条命令的路径解析或执行失败只记日志，
-// 不中断后续命令的执行。
+// 不中断后续命令；队列上下文已取消（服务关闭）时停止剩余命令。
 func (q *Queue) runTask(task Task) {
 	for _, command := range task.Commands {
+		if q.ctx.Err() != nil {
+			// 服务关闭取消后不再执行剩余命令
+			return
+		}
 		abs, err := filepath.Abs(command)
 		if err != nil {
 			q.appendLog(task.Logfile, "部署失败："+err.Error())
 			continue
 		}
-		output, err := q.run(q.ctx, abs)
+		ctx, cancel := context.WithTimeout(q.ctx, q.timeout)
+		output, err := q.run(ctx, abs)
+		// cancel 会把 ctx.Err() 改写为 context.Canceled，须在取消前取样是否超时
+		timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+		cancel()
 		// 无论命令成败都先记录命令输出，便于排查失败原因。
 		q.appendLog(task.Logfile, fmt.Sprintf("%s执行结果：%s", abs, output))
-		if err != nil {
+		switch {
+		case timedOut:
+			q.appendLog(task.Logfile, fmt.Sprintf("部署超时（超过 %s）：%s", q.timeout, abs))
+		case q.ctx.Err() != nil:
+			q.appendLog(task.Logfile, fmt.Sprintf("部署中断：服务关闭 %s", abs))
+		case err != nil:
 			q.appendLog(task.Logfile, fmt.Sprintf("部署失败：%s %s", abs, err))
-			continue
+		default:
+			q.appendLog(task.Logfile, "部署成功："+abs)
 		}
-		q.appendLog(task.Logfile, "部署成功："+abs)
 	}
 }
 
 // appendLog 向任务日志文件追加一行带时间戳的内容。
 // logfile 是相对于 logDir 的日志文件名；content 是日志行内容。
-// 日志目录不存在时以 0755 权限创建，日志文件以 0600 权限追加打开；
+// 日志文件的父目录不存在时以 0755 权限创建，日志文件以 0600 权限追加打开；
 // 任何 I/O 失败只写入标准日志，不中断队列消费。
 func (q *Queue) appendLog(logfile, content string) {
-	if err := os.MkdirAll(q.logDir, 0o755); err != nil {
+	path := filepath.Join(q.logDir, logfile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		log.Println("webhook queue: create log dir failed:", err)
 		return
 	}
-	path := filepath.Join(q.logDir, logfile)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		log.Println("webhook queue: open log file failed:", err)
