@@ -52,7 +52,7 @@ GitHub、Gitea、Gogs、Forgejo/Codeberg、GitLab、Gitee、Bitbucket Cloud、Bi
 | `github` | `X-GitHub-Event == push` | `X-Hub-Signature-256: sha256=<hex>`（HMAC-SHA256），缺失时回退 `X-Hub-Signature: sha1=<hex>`（HMAC-SHA1） | `repository.full_name` |
 | `gitea` | `X-Gitea-Event == push` | `X-Gitea-Signature`（纯 hex HMAC-SHA256） | `repository.full_name` |
 | `gogs` | `X-Gogs-Event == push` | `X-Gogs-Signature`（纯 hex HMAC-SHA256） | `repository.full_name` |
-| `forgejo` | `X-Forgejo-Event == push`，缺失时看 `X-Gitea-Event == push` | `X-Forgejo-Signature`，缺失时回退 `X-Gitea-Signature`（纯 hex HMAC-SHA256） | `repository.full_name` |
+| `forgejo` | `X-Forgejo-Event == push`（`provider: forgejo` 要求该头；仅带 Gitea 兼容头的请求会被识别为 `gitea`） | `X-Forgejo-Signature`，缺失时回退 `X-Gitea-Signature`（纯 hex HMAC-SHA256） | `repository.full_name` |
 | `gitlab` | `X-Gitlab-Event == Push Hook` | `X-Gitlab-Token` 与 `secret` 常量时间等值比较 | `project.path_with_namespace` |
 | `gitee` | `X-Gitee-Event == Push Hook` 且 `X-Gitee-Ping != true` | `X-Gitee-Token`：① 与 `secret` 常量时间等值（密码模式）；② 签名模式：`X-Gitee-Timestamp`（毫秒）与当前时间差 ≤1 小时，且 token 等于 `base64(HMAC-SHA256(key=secret, msg=timestamp+"\n"+secret))` 的原始或 URL 编码形式 | `repository.full_name`，缺失时回退 `namespace`（字符串或 `namespace.path`）+ `/` + `path`（或 `name`） |
 | `bitbucket` | `X-Event-Key == repo:push` | `X-Hub-Signature`（缺失时 `X-Hub-Signature-256`）：`sha256=<hex>`（HMAC-SHA256） | `repository.full_name` |
@@ -71,6 +71,8 @@ GitHub、Gitea、Gogs、Forgejo/Codeberg、GitLab、Gitee、Bitbucket Cloud、Bi
    - 非 push：返回哨兵错误 `ErrNotPush`；无法识别平台或载荷非法：返回 `ErrUnknownProvider` 或其他错误；
    - 按平台字段提取仓库键并返回。
 3. `LoadConfig` 后查仓库：不存在或 `provider` 非空且与识别结果不一致 → 404。
+   注意：仅携带 `X-Gitea-Event` 的 Forgejo 兼容投递会识别为 `gitea`，因此配置 `provider: forgejo` 不会匹配此类请求；
+   仅发 Gitea 兼容头的部署应使用 `provider: gitea` 或省略 `provider`。
 4. `webhook.VerifySignature(provider, header, body, repoConfig, time.Now())` 失败 → 401。
 5. 入队并返回 200（与现有响应/队列/日志不变）。
 
