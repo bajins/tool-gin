@@ -48,6 +48,44 @@ func TestParsePushCoreProviders(t *testing.T) {
 	}
 }
 
+func TestParsePushAzureDevOpsCoding(t *testing.T) {
+	cases := []struct {
+		name    string
+		header  http.Header
+		body    string
+		want    PushEvent
+		wantErr error
+	}{
+		{"azure devops", http.Header{}, `{"eventType":"git.push","resource":{"repository":{"name":"repo","project":{"name":"project"}}}}`, PushEvent{ProviderAzureDevOps, "project/repo"}, nil},
+		{"azure devops other event", http.Header{}, `{"eventType":"git.pullrequest.created","resource":{"repository":{"name":"repo","project":{"name":"project"}}}}`, PushEvent{}, ErrNotPush},
+		{"azure devops missing project", http.Header{}, `{"eventType":"git.push","resource":{"repository":{"name":"repo"}}}`, PushEvent{}, nil},
+		{"coding", http.Header{"X-Coding-Event": {"push"}}, `{"repository":{"full_name":"owner/repo"}}`, PushEvent{ProviderCoding, "owner/repo"}, nil},
+		{"coding project fallback", http.Header{"X-Coding-Event": {"push"}}, `{"project":{"path_with_namespace":"owner/repo"}}`, PushEvent{ProviderCoding, "owner/repo"}, nil},
+		{"coding repository path fallback", http.Header{"X-Coding-Event": {"push"}}, `{"repository":{"path_with_namespace":"owner/repo"}}`, PushEvent{ProviderCoding, "owner/repo"}, nil},
+		{"coding other event", http.Header{"X-Coding-Event": {"merge_request"}}, `{}`, PushEvent{}, ErrNotPush},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ParsePush(tc.header, "application/json", []byte(tc.body))
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if tc.want.Repo == "" {
+				if err == nil {
+					t.Fatalf("expected error, got %#v", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got %#v, err %v, want %#v", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestParsePushGitLabGiteeBitbucket(t *testing.T) {
 	cases := []struct {
 		name        string

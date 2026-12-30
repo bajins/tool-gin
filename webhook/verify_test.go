@@ -53,6 +53,38 @@ func TestVerifySignatureCoreProviders(t *testing.T) {
 	}
 }
 
+func TestVerifySignatureAzureDevOpsCoding(t *testing.T) {
+	const secret = "s3cret"
+	body := []byte(`{"eventType":"git.push"}`)
+	now := time.Now()
+	basic := func(user, pass string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+	}
+	cases := []struct {
+		name     string
+		provider Provider
+		header   http.Header
+		cfg      RepositoryConfig
+		want     bool
+	}{
+		{"azure devops password only", ProviderAzureDevOps, http.Header{"Authorization": {basic("anyone", secret)}}, RepositoryConfig{Secret: secret}, true},
+		{"azure devops username match", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", secret)}}, RepositoryConfig{Secret: secret, Username: "deploy"}, true},
+		{"azure devops username mismatch", ProviderAzureDevOps, http.Header{"Authorization": {basic("other", secret)}}, RepositoryConfig{Secret: secret, Username: "deploy"}, false},
+		{"azure devops wrong password", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", "bad")}}, RepositoryConfig{Secret: secret, Username: "deploy"}, false},
+		{"azure devops malformed", ProviderAzureDevOps, http.Header{"Authorization": {"Basic not-base64"}}, RepositoryConfig{Secret: secret}, false},
+		{"azure devops missing", ProviderAzureDevOps, http.Header{}, RepositoryConfig{Secret: secret}, false},
+		{"coding sha1", ProviderCoding, http.Header{"X-Coding-Signature": {"sha1=" + macHex(sha1.New, secret, string(body))}}, RepositoryConfig{Secret: secret}, true},
+		{"coding wrong signature", ProviderCoding, http.Header{"X-Coding-Signature": {"sha1=bad"}}, RepositoryConfig{Secret: secret}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := VerifySignature(tc.provider, tc.header, body, tc.cfg, now); got != tc.want {
+				t.Fatalf("VerifySignature = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestVerifySignatureGitLabGiteeBitbucket(t *testing.T) {
 	const secret = "s3cret"
 	body := []byte(`{"repository":{"full_name":"owner/repo"}}`)

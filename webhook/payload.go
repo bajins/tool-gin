@@ -91,8 +91,9 @@ func decodePayload(contentType string, body []byte) (map[string]any, error) {
 // GitHub/Gitea/Gogs 读取各自事件头是否等于 "push"；Forgejo 优先读 X-Forgejo-Event，
 // 缺失时回退 X-Gitea-Event（Codeberg 仍发 Gitea 头）；GitLab 与 Gitee 的事件值为
 // "Push Hook"，Gitee 还需排除 X-Gitee-Ping: true 的连通性测试；Bitbucket Cloud 与
-// Bitbucket Data Center 分别以 X-Event-Key 的 repo:push、repo:refs_changed 表示 push。
-// 其他平台暂不视为 push。
+// Bitbucket Data Center 分别以 X-Event-Key 的 repo:push、repo:refs_changed 表示 push；
+// Azure DevOps 以载荷 eventType 等于 "git.push" 表示 push；CODING 以 X-Coding-Event
+// 等于 "push" 表示 push。其他情况一律视为非 push。
 func isPushEvent(provider Provider, header http.Header, payload map[string]any) bool {
 	switch provider {
 	case ProviderGitHub:
@@ -119,6 +120,12 @@ func isPushEvent(provider Provider, header http.Header, payload map[string]any) 
 		return headerFirstValue(header, "X-Event-Key") == "repo:push"
 	case ProviderBitbucketServer:
 		return headerFirstValue(header, "X-Event-Key") == "repo:refs_changed"
+	case ProviderAzureDevOps:
+		// Azure DevOps 没有独立事件头，push 事件在载荷中以 eventType 标识。
+		eventType, _ := payload["eventType"].(string)
+		return eventType == "git.push"
+	case ProviderCoding:
+		return headerFirstValue(header, "X-Coding-Event") == "push"
 	}
 	return false
 }
@@ -128,7 +135,10 @@ func isPushEvent(provider Provider, header http.Header, payload map[string]any) 
 // GitHub、Gitea、Gogs、Forgejo 与 Bitbucket Cloud 取 repository.full_name；
 // Bitbucket Data Center 取驼峰字段 repository.fullName；GitLab 取 project.path_with_namespace；
 // Gitee 优先 repository.full_name，缺失时拼接 namespace（字符串或 namespace.path）
-// 与 path（缺失时用 name）。仓库键缺失或平台暂未支持时返回错误。
+// 与 path（缺失时用 name）；Azure DevOps 拼接 resource.repository.project.name 与
+// resource.repository.name；CODING 优先 repository.full_name，缺失时依次回退
+// project.path_with_namespace 与 repository.path_with_namespace。
+// 仓库键缺失或平台暂未支持时返回错误。
 func repositoryName(provider Provider, payload map[string]any) (string, error) {
 	switch provider {
 	case ProviderGitHub, ProviderGitea, ProviderGogs, ProviderForgejo, ProviderBitbucket:
@@ -167,6 +177,26 @@ func repositoryName(provider Provider, payload map[string]any) (string, error) {
 			return "", fmt.Errorf("payload: repository full_name or namespace and path are required")
 		}
 		return namespace + "/" + repoPath, nil
+	case ProviderAzureDevOps:
+		// Azure DevOps 的仓库键由项目名与仓库名拼接，任一缺失都无法定位配置。
+		project := nestedString(payload, "resource", "repository", "project", "name")
+		repo := nestedString(payload, "resource", "repository", "name")
+		if project == "" || repo == "" {
+			return "", fmt.Errorf("payload: resource repository project name and name are required")
+		}
+		return project + "/" + repo, nil
+	case ProviderCoding:
+		if name := nestedString(payload, "repository", "full_name"); name != "" {
+			return name, nil
+		}
+		// CODING 的不同事件把全名放在 project 或 repository.path_with_namespace 中。
+		if name := nestedString(payload, "project", "path_with_namespace"); name != "" {
+			return name, nil
+		}
+		if name := nestedString(payload, "repository", "path_with_namespace"); name != "" {
+			return name, nil
+		}
+		return "", fmt.Errorf("payload: repository full_name or path_with_namespace is required")
 	}
 	return "", fmt.Errorf("payload: provider %q is not supported yet", provider)
 }

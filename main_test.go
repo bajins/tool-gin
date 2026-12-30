@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1327,6 +1329,12 @@ func webhookSHA256Hex(secret, body string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func webhookSHA1Hex(secret, body string) string {
+	mac := hmac.New(sha1.New, []byte(secret))
+	mac.Write([]byte(body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func postWebhook(r *gin.Engine, body string, headers map[string]string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(body))
@@ -1460,6 +1468,41 @@ func TestWebhookAcceptsExtendedProviders(t *testing.T) {
 				t.Fatalf("task repo = %q, want %q", fake.tasks[0].Repo, tt.repo)
 			}
 		})
+	}
+}
+
+func TestWebhookAcceptsAzureDevOps(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	content := `{"repositories":{"project/repo":{"provider":"azuredevops","username":"deploy","secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`
+	fake := setupWebhookTestWithConfig(t, content)
+	body := `{"eventType":"git.push","resource":{"repository":{"name":"repo","project":{"name":"project"}}}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("deploy:s3cret")),
+	})
+	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+		t.Fatalf("status = %d, tasks = %d, body = %s", w.Code, len(fake.tasks), w.Body.String())
+	}
+	if fake.tasks[0].Repo != "project/repo" {
+		t.Fatalf("task repo = %q, want %q", fake.tasks[0].Repo, "project/repo")
+	}
+}
+
+func TestWebhookAcceptsCoding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	content := `{"repositories":{"owner/repo":{"provider":"coding","secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`
+	fake := setupWebhookTestWithConfig(t, content)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":       "application/json",
+		"X-Coding-Event":     "push",
+		"X-Coding-Signature": "sha1=" + webhookSHA1Hex("s3cret", body),
+	})
+	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+		t.Fatalf("status = %d, tasks = %d, body = %s", w.Code, len(fake.tasks), w.Body.String())
+	}
+	if fake.tasks[0].Repo != "owner/repo" {
+		t.Fatalf("task repo = %q, want %q", fake.tasks[0].Repo, "owner/repo")
 	}
 }
 

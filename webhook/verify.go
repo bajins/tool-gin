@@ -6,7 +6,9 @@
 // GitLab 将 X-Gitlab-Token 与 secret 常量时间比较；
 // Gitee 支持密码模式（X-Gitee-Token 等于 secret）与签名模式（base64 HMAC-SHA256，
 // 毫秒时间戳须在容差内）；Bitbucket Cloud 与 Data Center 使用 X-Hub-Signature
-// （缺失时 X-Hub-Signature-256）的 sha256=<hex> HMAC-SHA256。
+// （缺失时 X-Hub-Signature-256）的 sha256=<hex> HMAC-SHA256；
+// Azure DevOps 校验 Authorization: Basic 中的密码（及可选用户名）；
+// CODING 使用 X-Coding-Signature 的 sha1=<hex> HMAC-SHA1。
 // 签名头命中后失败即返回 false，不再回退到其他签名头，避免降级绕过。
 package webhook
 
@@ -98,8 +100,37 @@ func VerifySignature(provider Provider, header http.Header, body []byte, config 
 		}
 		hexSig, ok := cutSignature(sig, "sha256")
 		return ok && verifyPlainSignature(hexSig, sha256.New, body, config.Secret)
+	case ProviderAzureDevOps:
+		return verifyAzureDevOpsAuth(header, config)
+	case ProviderCoding:
+		hexSig, ok := cutSignature(headerFirstValue(header, "X-Coding-Signature"), "sha1")
+		return ok && verifyPlainSignature(hexSig, sha1.New, body, config.Secret)
 	}
 	return false
+}
+
+// verifyAzureDevOpsAuth 校验 Azure DevOps 的 Basic Auth 凭据。
+// header 是 webhook 请求头；config 提供期望的密码与可选用户名。
+// 方案名大小写不敏感；解码后按首个 ":" 切分用户名与密码；
+// 密码始终与 config.Secret 常量时间比较，config.Username 非空时用户名也须匹配。
+// 头缺失、格式非法或凭据不匹配时返回 false。
+func verifyAzureDevOpsAuth(header http.Header, config RepositoryConfig) bool {
+	scheme, encoded, found := strings.Cut(headerFirstValue(header, "Authorization"), " ")
+	if !found || !strings.EqualFold(scheme, "Basic") {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return false
+	}
+	username, password, found := strings.Cut(string(decoded), ":")
+	if !found {
+		return false
+	}
+	if config.Username != "" && !constantTimeEqual(username, config.Username) {
+		return false
+	}
+	return constantTimeEqual(password, config.Secret)
 }
 
 // constantTimeEqual 以常量时间比较两个字符串是否相等。
