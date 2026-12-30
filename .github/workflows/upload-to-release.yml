@@ -15,6 +15,9 @@ jobs:
     steps:
       - name: Check out source code
         uses: actions/checkout@v4
+        with:
+          # 需要完整历史与标签，才能找到上一个版本并生成区间提交说明
+          fetch-depth: 0
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -25,10 +28,26 @@ jobs:
       - name: Build binaries
         run: bash go_pack_embed.sh
 
+      - name: Generate release notes
+        id: notes
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          {
+            echo "body<<RELEASE_NOTES_EOF"
+            bash release_notes.sh "$previous" "$GITHUB_REF_NAME" "${{ github.repository }}"
+            if [ -n "$previous" ]; then
+              echo
+              echo "**完整变更**: https://github.com/${{ github.repository }}/compare/${previous}...${GITHUB_REF_NAME}"
+            fi
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload to release
         uses: xresloader/upload-to-github-release@v1
         with:
           file: "build/tool-gin*"
           tags: true
           draft: false
+          default_release_body: ${{ steps.notes.outputs.body }}
+          update_release_body: ${{ steps.notes.outputs.body }}
           token: ${{ secrets.PERSONAL_TOKEN }}
