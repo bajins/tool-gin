@@ -298,6 +298,11 @@ func GetNavicatDownloadUrl(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, localize(c, "系统错误！", "Internal server error"))
 		return
 	}
+	// 上游返回的下载地址可能缺少协议（如 dn.navicat.com.cn/download/...），
+	// 补齐 https 协议，避免浏览器按当前站点解析成相对路径
+	if !strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://") {
+		link = "https://" + strings.TrimPrefix(link, "//")
+	}
 	respondOK(c, localize(c, "获取下载地址成功", "Download URL retrieved"), map[string]string{"url": link})
 }
 

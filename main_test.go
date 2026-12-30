@@ -315,6 +315,20 @@ func TestNavicatPostSuccess(t *testing.T) {
 	assertNavicatURL(t, w, http.StatusOK, "https://example.test/navicat.exe")
 }
 
+func TestNavicatNormalizesSchemelessLink(t *testing.T) {
+	r := withNavicatServer(t, `{"download_link":"dn.navicat.com.cn/download/navicat_premium_cs_x64.exe"}`)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/navicat", nil))
+	assertNavicatURL(t, w, http.StatusOK, "https://dn.navicat.com.cn/download/navicat_premium_cs_x64.exe")
+}
+
+func TestNavicatNormalizesProtocolRelativeLink(t *testing.T) {
+	r := withNavicatServer(t, `{"download_link":"//dn.navicat.com.cn/download/navicat_premium_cs_x64.exe"}`)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/navicat", nil))
+	assertNavicatURL(t, w, http.StatusOK, "https://dn.navicat.com.cn/download/navicat_premium_cs_x64.exe")
+}
+
 func TestNavicatUpstreamFailure(t *testing.T) {
 	r := withNavicatServer(t, `not-json`)
 	w := httptest.NewRecorder()

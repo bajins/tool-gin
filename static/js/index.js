@@ -282,6 +282,36 @@ window.getKey = function getKey() {
     })
 }
 
+// =======================================  下载弹窗  ======================================
+
+/**
+ * 以弹窗展示下载地址，链接转义后渲染
+ *
+ * @param appName 产品名称，用于弹窗标题文案
+ * @param url 下载地址
+ */
+function showDownloadUrlPopup(appName, url) {
+    const safeUrl = escapeHtml(url);
+    const html = `<div style='padding:5%;text-align:center;word-wrap:break-word;'>
+                    <p><b>${escapeHtml(t('index.popupDownloadUrl', {app: appName}))}</b></p>
+                    <p><a href='${safeUrl}' target='_blank' rel='noopener'>${safeUrl}</a></p>
+                </div>`;
+    //自定页
+    layer.open({
+        type: 1,
+        icon: 1,
+        // 样式类名,目前layer内置的skin有：layui-layer-lan、layui-layer-molv
+        skin: 'layui-layer-lan',
+        // 关闭按钮
+        closeBtn: 1,
+        anim: 2,
+        // 点击遮罩是否关闭弹窗
+        shadeClose: false,
+        title: false,
+        content: html
+    });
+}
+
 // =======================================  下载Netsarang  ======================================
 
 window.netSarangDownload = function netSarangDownload() {
@@ -310,24 +340,35 @@ window.netSarangDownload = function netSarangDownload() {
             layer.close(index);
             let appName = $("#app").find("option:selected").text();
             if (result.code == 200) {
-                let html = `<div style='padding:5%;text-align:center;word-wrap:break-word;'>
-                                <p><b>${t('index.popupDownloadUrl', {app: appName})}</b></p>
-                                <p><a href='${result.data.url}' target='_blank'>${result.data.url}</a></p>
-                            </div>`;
-                //自定页
-                layer.open({
-                    type: 1,
-                    icon: 1,
-                    // 样式类名,目前layer内置的skin有：layui-layer-lan、layui-layer-molv
-                    skin: 'layui-layer-lan',
-                    // 关闭按钮
-                    closeBtn: 1,
-                    anim: 2,
-                    // 点击遮罩是否关闭弹窗
-                    shadeClose: false,
-                    title: false,
-                    content: html
-                });
+                showDownloadUrlPopup(appName, result.data.url);
+            } else {
+                //提示层
+                layer.msg(result.message, {icon: 5});
+            }
+        },
+        error: (xhr) => {
+            layer.close(index);
+            showAjaxError(xhr, "index.downloadFailed");
+        }
+    })
+}
+
+// =======================================  下载Navicat  ======================================
+
+/**
+ * 获取 Navicat 下载地址并以弹窗展示，避免跳转新窗口
+ */
+window.navicatDownload = function navicatDownload() {
+    //加载层,0代表加载的风格，支持0-2,0.5透明度的白色背景
+    let index = layer.load(0, {shade: [0.5, '#fff']});
+    $.ajax({
+        url: "/navicat",
+        type: "GET",
+        dataType: "json",
+        success: function (result) {
+            layer.close(index);
+            if (result.code == 200) {
+                showDownloadUrlPopup("Navicat", result.data.url);
             } else {
                 //提示层
                 layer.msg(result.message, {icon: 5});
