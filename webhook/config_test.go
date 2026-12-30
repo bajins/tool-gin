@@ -1,0 +1,61 @@
+package webhook
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeConfigFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "webhook.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestLoadConfigAppliesDefaultLogfile(t *testing.T) {
+	path := writeConfigFile(t, `{"repositories":{"owner/repo":{"secret":"s","commands":["deploy.sh"]}}}`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, ok := cfg.Repositories["owner/repo"]
+	if !ok {
+		t.Fatal("repository not loaded")
+	}
+	if repo.Secret != "s" || len(repo.Commands) != 1 || repo.Commands[0] != "deploy.sh" || repo.Logfile != "webhook.log" {
+		t.Fatalf("unexpected repo config: %#v", repo)
+	}
+}
+
+func TestLoadConfigKeepsExplicitLogfile(t *testing.T) {
+	path := writeConfigFile(t, `{"repositories":{"o/r":{"secret":"s","logfile":"repo.log","commands":["a.sh"]}}}`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Repositories["o/r"].Logfile != "repo.log" {
+		t.Fatalf("logfile = %q", cfg.Repositories["o/r"].Logfile)
+	}
+}
+
+func TestLoadConfigRejectsInvalid(t *testing.T) {
+	cases := map[string]string{
+		"invalid json":   `{`,
+		"empty secret":   `{"repositories":{"o/r":{"secret":"","commands":["a.sh"]}}}`,
+		"blank secret":   `{"repositories":{"o/r":{"secret":"  ","commands":["a.sh"]}}}`,
+		"empty commands": `{"repositories":{"o/r":{"secret":"s","commands":[]}}}`,
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadConfig(writeConfigFile(t, content)); err == nil {
+				t.Fatal("expected error")
+			}
+		})
+	}
+	if _, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+}
