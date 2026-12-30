@@ -300,3 +300,10 @@ tbody tr:nth-child(odd) {
 .pure-button {
     font-family: inherit
 }
+
+/* Pure 将 .pure-form select 固定为 2.25em 高且上下内边距 .5em，内容区小于文字行盒导致选中项文字底部被裁切；
+   减小上下内边距为文字留足行高，同时保留原高度与其他输入框对齐。 */
+.pure-form select {
+    padding-top: .25em;
+    padding-bottom: .25em;
+}
