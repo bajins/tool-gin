@@ -1,13 +1,14 @@
 // Package webhook 实现 webhook 推送部署的配置加载与校验。
 // 配置为 JSON 文件，按仓库名映射到密钥、来源平台限定、日志文件与推送后执行的命令列表；
 // 加载时要求每个仓库的 secret 非空且 commands 非空，provider 非空时必须为受支持的平台名，
-// logfile 缺省为 webhook.log。
+// logfile 缺省为 webhook.log，且必须为不含 .. 段的安全相对路径。
 package webhook
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -24,7 +25,7 @@ type RepositoryConfig struct {
 	Provider string `json:"provider"`
 	// Username 是 Azure DevOps Basic Auth 的用户名，仅该平台校验用户名时使用。
 	Username string `json:"username"`
-	// Logfile 是部署日志文件路径，缺省时填充 defaultLogfile。
+	// Logfile 是部署日志文件路径，缺省时填充 defaultLogfile；加载时校验为安全的相对路径。
 	Logfile string `json:"logfile"`
 	// Commands 是推送校验通过后依次执行的命令列表，加载时要求非空。
 	Commands []string `json:"commands"`
@@ -65,8 +66,38 @@ func LoadConfig(path string) (Config, error) {
 			repo.Logfile = defaultLogfile
 			cfg.Repositories[name] = repo
 		}
+		// 校验日志路径不允许逃逸出部署目录：拒绝空串、绝对路径、卷路径、
+		// 目录本身以及任何包含 ".." 段的路径。
+		if !validLogName(repo.Logfile) {
+			return Config{}, fmt.Errorf("repository %q: invalid logfile %q", name, repo.Logfile)
+		}
 	}
 	return cfg, nil
+}
+
+// validLogName 判断 logfile 是否为可安全使用的相对路径。
+// name 是仓库配置中的日志路径，允许 "team/deploy.log" 这类子目录形式。
+// 空串、绝对路径、Windows 卷路径（如 "C:\x.log"）、清洗后等于当前目录（如 "."）
+// 以及按 "/" 与 "\" 拆分后任一段为 ".." 的路径均不合法，返回 false。
+func validLogName(name string) bool {
+	if name == "" {
+		return false
+	}
+	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" {
+		return false
+	}
+	if filepath.Clean(name) == "." {
+		return false
+	}
+	// 同时按正反斜杠拆分，防止在 Windows 上绕过 ".." 检查。
+	for _, segment := range strings.FieldsFunc(name, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // RepoNames 返回排序后的仓库键，供启动日志使用，不含 secret。

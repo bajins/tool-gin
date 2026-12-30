@@ -1,8 +1,10 @@
 package webhook
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -76,5 +78,51 @@ func TestLoadConfigRejectsInvalid(t *testing.T) {
 	}
 	if _, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Fatal("expected error for missing file")
+	}
+}
+
+func TestLoadConfigAllowsNestedLogfile(t *testing.T) {
+	path := writeConfigFile(t, `{"repositories":{"o/r":{"secret":"s","logfile":"team/deploy.log","commands":["a.sh"]}}}`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Repositories["o/r"].Logfile; got != "team/deploy.log" {
+		t.Fatalf("logfile = %q", got)
+	}
+}
+
+func TestLoadConfigRejectsUnsafeLogfile(t *testing.T) {
+	cases := map[string]string{
+		"parent traversal":    "../escape.log",
+		"backslash traversal": `..\escape.log`,
+		"nested traversal":    "team/../../escape.log",
+		"directory itself":    ".",
+	}
+	for name, logfile := range cases {
+		t.Run(name, func(t *testing.T) {
+			content := fmt.Sprintf(`{"repositories":{"o/r":{"secret":"s","logfile":%q,"commands":["a.sh"]}}}`, logfile)
+			if _, err := LoadConfig(writeConfigFile(t, content)); err == nil {
+				t.Fatalf("expected error for logfile %q", logfile)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsAbsoluteLogfile(t *testing.T) {
+	logfile := filepath.Join(t.TempDir(), "escape.log")
+	content := fmt.Sprintf(`{"repositories":{"o/r":{"secret":"s","logfile":%q,"commands":["a.sh"]}}}`, logfile)
+	if _, err := LoadConfig(writeConfigFile(t, content)); err == nil {
+		t.Fatal("expected error for absolute logfile")
+	}
+}
+
+func TestLoadConfigRejectsVolumeLogfileOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("volume paths are Windows-specific")
+	}
+	content := fmt.Sprintf(`{"repositories":{"o/r":{"secret":"s","logfile":%q,"commands":["a.sh"]}}}`, `C:\escape.log`)
+	if _, err := LoadConfig(writeConfigFile(t, content)); err == nil {
+		t.Fatal("expected error for volume logfile")
 	}
 }
