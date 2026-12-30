@@ -34,7 +34,7 @@ const giteeTimestampTolerance = time.Hour
 // provider 是已识别的来源平台；header 是 webhook 请求头；body 是原始请求体字节；
 // config 是仓库配置，校验使用其中的 Secret；
 // now 是当前时间，Gitee 签名模式用它校验毫秒时间戳是否在容差内。
-// 签名头缺失、格式错误或不匹配时返回 false；暂未实现验签的平台一律返回 false。
+// 签名头缺失、格式错误或不匹配时返回 false；所有支持的平台均已实现验签，未知平台由 switch 默认分支返回 false。
 func VerifySignature(provider Provider, header http.Header, body []byte, config RepositoryConfig, now time.Time) bool {
 	switch provider {
 	case ProviderGitHub:

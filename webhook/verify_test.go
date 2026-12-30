@@ -36,7 +36,11 @@ func TestVerifySignatureCoreProviders(t *testing.T) {
 		{"github sha256", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha256=" + sha256Hex}}, true},
 		{"github sha1 fallback", ProviderGitHub, http.Header{"X-Hub-Signature": {"sha1=" + sha1Hex}}, true},
 		{"github sha256 precedence", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha256=bad"}, "X-Hub-Signature": {"sha1=" + sha1Hex}}, false},
+		{"github wrong secret", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha256=" + macHex(sha256.New, "other", string(body))}}, false},
+		{"github sha256 header with sha1 prefix", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha1=" + sha256Hex}}, false},
+		{"github sha1 header without value", ProviderGitHub, http.Header{"X-Hub-Signature": {sha1Hex}}, false},
 		{"gitea", ProviderGitea, http.Header{"X-Gitea-Signature": {sha256Hex}}, true},
+		{"gitea wrong secret", ProviderGitea, http.Header{"X-Gitea-Signature": {macHex(sha256.New, "other", string(body))}}, false},
 		{"gogs", ProviderGogs, http.Header{"X-Gogs-Signature": {sha256Hex}}, true},
 		{"forgejo own", ProviderForgejo, http.Header{"X-Forgejo-Signature": {sha256Hex}}, true},
 		{"forgejo gitea fallback", ProviderForgejo, http.Header{"X-Gitea-Signature": {sha256Hex}}, true},
@@ -68,6 +72,9 @@ func TestVerifySignatureAzureDevOpsCoding(t *testing.T) {
 		want     bool
 	}{
 		{"azure devops password only", ProviderAzureDevOps, http.Header{"Authorization": {basic("anyone", secret)}}, RepositoryConfig{Secret: secret}, true},
+		{"azure devops lowercase scheme", ProviderAzureDevOps, http.Header{"Authorization": {"basic " + base64.StdEncoding.EncodeToString([]byte("anyone:"+secret))}}, RepositoryConfig{Secret: secret}, true},
+		{"azure devops credentials without colon", ProviderAzureDevOps, http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("nocolon"))}}, RepositoryConfig{Secret: secret}, false},
+		{"azure devops password contains colon", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", "s3:cret")}}, RepositoryConfig{Secret: "s3:cret", Username: "deploy"}, true},
 		{"azure devops username match", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", secret)}}, RepositoryConfig{Secret: secret, Username: "deploy"}, true},
 		{"azure devops username mismatch", ProviderAzureDevOps, http.Header{"Authorization": {basic("other", secret)}}, RepositoryConfig{Secret: secret, Username: "deploy"}, false},
 		{"azure devops wrong password", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", "bad")}}, RepositoryConfig{Secret: secret, Username: "deploy"}, false},
@@ -75,6 +82,7 @@ func TestVerifySignatureAzureDevOpsCoding(t *testing.T) {
 		{"azure devops missing", ProviderAzureDevOps, http.Header{}, RepositoryConfig{Secret: secret}, false},
 		{"coding sha1", ProviderCoding, http.Header{"X-Coding-Signature": {"sha1=" + macHex(sha1.New, secret, string(body))}}, RepositoryConfig{Secret: secret}, true},
 		{"coding wrong signature", ProviderCoding, http.Header{"X-Coding-Signature": {"sha1=bad"}}, RepositoryConfig{Secret: secret}, false},
+		{"coding without prefix", ProviderCoding, http.Header{"X-Coding-Signature": {macHex(sha1.New, secret, string(body))}}, RepositoryConfig{Secret: secret}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,6 +121,8 @@ func TestVerifySignatureGitLabGiteeBitbucket(t *testing.T) {
 		{"bitbucket", ProviderBitbucket, http.Header{"X-Hub-Signature": {"sha256=" + sha256Hex}}, true},
 		{"bitbucket server fallback header", ProviderBitbucketServer, http.Header{"X-Hub-Signature-256": {"sha256=" + sha256Hex}}, true},
 		{"bitbucket wrong prefix", ProviderBitbucket, http.Header{"X-Hub-Signature": {"sha1=" + sha256Hex}}, false},
+		{"bitbucket bad primary no fallback", ProviderBitbucket, http.Header{"X-Hub-Signature": {"sha256=bad"}, "X-Hub-Signature-256": {"sha256=" + sha256Hex}}, false},
+		{"gitee fresh timestamp wrong token", ProviderGitee, http.Header{"X-Gitee-Token": {"bad"}, "X-Gitee-Timestamp": {giteeTimestamp}}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

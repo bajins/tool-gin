@@ -590,7 +590,7 @@ type webhookEnqueuer interface {
 	Enqueue(task webhook.Task)
 }
 
-// webhookTasks 是部署任务队列，任务日志写入程序目录下的 logs 目录。
+// webhookTasks 是部署任务队列，任务日志写入工作目录下的 logs 目录。
 var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil)
 
 // Webhook 处理受支持平台的 push webhook 并投递部署任务。
@@ -633,8 +633,13 @@ func Webhook(c *gin.Context) {
 		return
 	}
 	repoConf, ok := cfg.Repositories[event.Repo]
-	// 配置限定的平台与识别结果不一致时按仓库未配置处理，不泄露配置细节。
-	if !ok || repoConf.Provider != "" && repoConf.Provider != string(event.Provider) {
+	if !ok {
+		respondError(c, http.StatusNotFound, localize(c, "仓库未配置", "Repository is not configured"))
+		return
+	}
+	// 配置限定的平台与识别结果不一致时按仓库未配置处理，不泄露配置细节，仅记录日志便于排查。
+	if repoConf.Provider != "" && repoConf.Provider != string(event.Provider) {
+		log.Println("webhook 平台与配置不匹配:", event.Repo, "配置:", repoConf.Provider, "识别:", event.Provider)
 		respondError(c, http.StatusNotFound, localize(c, "仓库未配置", "Repository is not configured"))
 		return
 	}

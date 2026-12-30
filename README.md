@@ -67,7 +67,7 @@ bash go_pack_embed.sh
 
 - 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`；每次请求都会重新读取配置，修改后无需重启服务。
 - 按仓库键（见下表）配置：`secret` 必填，`commands` 为通过 `sh` 依次执行的脚本列表，可选 `logfile`（默认 `webhook.log`）。
-- 部署任务串行执行，日志写入工作目录下 `logs/` 目录中的仓库日志文件。
+- 日志写入工作目录下 `logs/` 目录中的仓库日志文件。
 - 支持 JSON 请求体与表单 `payload` 字段（Gitea/Gogs 默认表单投递）。
 
 ### 平台支持
@@ -77,17 +77,18 @@ bash go_pack_embed.sh
 | `github` | `X-GitHub-Event: push` | `X-Hub-Signature-256`（HMAC-SHA256），缺失时回退 `X-Hub-Signature`（HMAC-SHA1） | `repository.full_name` |
 | `gitea` | `X-Gitea-Event: push` | `X-Gitea-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
 | `gogs` | `X-Gogs-Event: push` | `X-Gogs-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
-| `forgejo` | `X-Forgejo-Event: push`，缺失时看 `X-Gitea-Event` | `X-Forgejo-Signature`，缺失时回退 `X-Gitea-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
+| `forgejo` | `X-Forgejo-Event: push`（`provider: forgejo` 必须携带该头） | `X-Forgejo-Signature`，缺失时回退 `X-Gitea-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
 | `gitlab` | `X-Gitlab-Event: Push Hook` | `X-Gitlab-Token` 与 `secret` 等值比较 | `project.path_with_namespace` |
-| `gitee` | `X-Gitee-Event: Push Hook`（排除 ping） | `X-Gitee-Token`：密码等值或 HMAC-SHA256 签名（时间戳 ±1 小时） | `repository.full_name`，缺失时回退 `namespace/path` |
+| `gitee` | `X-Gitee-Event: Push Hook`（排除 ping） | `X-Gitee-Token`：密码等值或 HMAC-SHA256 签名（时间戳 ±1 小时） | `repository.full_name`，缺失时回退 `namespace`（或 `namespace.path`）+ `/` + `path`（缺失用 `name`） |
 | `bitbucket` | `X-Event-Key: repo:push` | `X-Hub-Signature`（HMAC-SHA256），缺失时 `X-Hub-Signature-256` | `repository.full_name` |
 | `bitbucket-server` | `X-Event-Key: repo:refs_changed` | 同上 | `repository.fullName`（`PROJECT/repo`） |
 | `azuredevops` | 载荷 `eventType: git.push` | `Authorization: Basic`：密码与 `secret` 等值比较，`username` 非空时用户名也需一致 | `project/repo`（`resource.repository.project.name` + `/` + `resource.repository.name`） |
-| `coding` | `X-Coding-Event: push` | `X-Coding-Signature`（HMAC-SHA1） | `repository.full_name`，缺失时回退 `path_with_namespace` |
+| `coding` | `X-Coding-Event: push` | `X-Coding-Signature`（HMAC-SHA1） | `repository.full_name`，缺失时回退 `project.path_with_namespace`、`repository.path_with_namespace` |
 
 ### 配置说明
 
 - `provider` 可选：省略时自动识别，填写后必须与识别结果一致，否则按仓库未配置返回 404。
+- Forgejo 平台匹配：平台识别仅在请求携带 `X-Forgejo-Event` 时才判定为 `forgejo`，只携带 `X-Gitea-Event` 的请求会被识别为 `gitea`；因此配置 `provider: forgejo` 的仓库需确保对方发送 `X-Forgejo-Event: push`，仅发送 Gitea 兼容头的部署请配置 `provider: gitea` 或省略 `provider`。
 - `secret` 必填非空，各平台含义不同：
   - HMAC 密钥：GitHub、Gitea、Gogs、Forgejo、Bitbucket Cloud / Data Center、CODING；
   - GitLab：Secret token，请求头 `X-Gitlab-Token` 明文携带并与 `secret` 等值比较；
