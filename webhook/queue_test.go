@@ -172,9 +172,13 @@ func TestQueueRejectsTaskWhenFull(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	q := NewQueue(t.TempDir(), func(context.Context, string) (string, error) {
+	q := NewQueue(t.TempDir(), func(ctx context.Context, _ string) (string, error) {
 		once.Do(func() { close(started) })
-		<-release
+		// 同时响应 release 与 ctx.Done，避免断言失败后 Shutdown 永久阻塞
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
 		return "ok", nil
 	}, fixedNow, Options{Capacity: 1})
 	t.Cleanup(func() {
@@ -222,7 +226,9 @@ func TestQueueShutdownDrainsQueuedTasks(t *testing.T) {
 	}, fixedNow, Options{})
 	mustEnqueue(t, q, "a.sh")
 	mustEnqueue(t, q, "b.sh")
-	if err := q.Shutdown(context.Background()); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := q.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -368,5 +374,21 @@ func TestShellRunnerAppliesWaitDelayToBackgroundProcess(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Fatalf("elapsed = %s; WaitDelay was not applied", elapsed)
+	}
+}
+
+func TestShellRunnerReportsFailedCommandWithBackgroundProcess(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	script := filepath.Join(t.TempDir(), "fail.sh")
+	if err := os.WriteFile(script, []byte("sleep 5 &\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 进程非零退出且后台子进程持有管道：Wait 返回退出错误而非 ErrWaitDelay，
+	// 归一化不得把这一失败吞成成功
+	out, err := newShellRunner()(context.Background(), script)
+	if err == nil {
+		t.Fatalf("err = nil, want non-nil for exit 1, output = %q", out)
 	}
 }

@@ -88,7 +88,8 @@ type Queue struct {
 }
 
 // newShellRunner 返回默认脚本执行器：以 sh 执行脚本并返回合并输出。
-// 命令退出后最多再等 commandWaitDelay 让后台子进程释放输出管道；
+// WaitDelay 在上下文结束或命令退出时（以先发生者为准）开始计时，
+// 最多再等 commandWaitDelay 让后台子进程释放输出管道；
 // 管道因超时被强制关闭时 Wait 返回 exec.ErrWaitDelay，
 // 此时命令本身已成功退出，按成功处理，避免遗留后台进程把部署误判为失败。
 func newShellRunner() Runner {
@@ -176,6 +177,7 @@ func (q *Queue) worker() {
 // Shutdown 停止接收新任务并排空队列，重复调用安全。
 // ctx 是关闭等待预算；预算内排空完成返回 nil，
 // 预算耗尽时取消队列上下文中断在途命令，等待 worker 退出后返回 ctx.Err()。
+// 若底层进程无法被杀死（如处于不可中断睡眠），最终等待可能超出调用方的上下文预算。
 func (q *Queue) Shutdown(ctx context.Context) error {
 	q.mu.Lock()
 	if !q.closed {

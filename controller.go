@@ -631,12 +631,15 @@ func Webhook(c *gin.Context) {
 		}
 		return
 	}
-	if err := webhookConfigs.Reload(*webhookConfigPath); err != nil {
-		log.Println("重载 webhook 配置失败，沿用上一份快照:", err)
+	reloadErr := webhookConfigs.Reload(*webhookConfigPath)
+	if reloadErr != nil {
+		if _, ok := webhookConfigs.Get(); ok {
+			log.Println("重载 webhook 配置失败，沿用上一份快照:", reloadErr)
+		}
 	}
 	cfg, ok := webhookConfigs.Get()
 	if !ok {
-		log.Println("加载 webhook 配置失败:", *webhookConfigPath)
+		log.Println("加载 webhook 配置失败:", reloadErr)
 		respondError(c, http.StatusInternalServerError, localize(c, "加载 webhook 配置失败", "Failed to load webhook configuration"))
 		return
 	}

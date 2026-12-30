@@ -44,7 +44,9 @@ func TestStoreConcurrentReloadAndGet(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 20; j++ {
-				_ = s.Reload(path)
+				if err := s.Reload(path); err != nil {
+					t.Errorf("Reload() error = %v", err)
+				}
 				if cfg, ok := s.Get(); ok && cfg.Repositories["o/r"].Secret != "s" {
 					t.Errorf("unexpected config: %#v", cfg)
 				}

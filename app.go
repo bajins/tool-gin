@@ -176,6 +176,8 @@ func run() {
 		}
 	case sig := <-sigCh:
 		log.Printf("收到信号 %s，开始优雅退出", sig)
+		// 停止接收信号：之后的第二次信号回退到默认处置，直接终止进程
+		signal.Stop(sigCh)
 		// HTTP 服务与部署任务共享同一份关闭预算
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
