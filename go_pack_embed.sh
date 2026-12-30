@@ -1,75 +1,43 @@
 #!/bin/bash
 
-# 脚本当前目录绝对路径
-project_path=$(
-  cd "$(dirname "$0")" || exit
-  pwd
+# 交叉编译发布产物到 build/ 目录。
+# 平台白名单只保留 OCR 依赖链（go-ocr → onnxruntime_purego → purego）能够编译的目标，
+# 其余平台会在 purego 的 fakecgo 处失败，不再纳入发布。
+set -euo pipefail
+
+# 脚本当前目录绝对路径与目录名，用于生成产物文件名
+project_path=$(cd "$(dirname "$0")" && pwd)
+project_name=${project_path##*/}
+
+# 可发布平台白名单，格式为 GOOS/GOARCH
+targets=(
+  linux/amd64
+  linux/arm64
+  linux/loong64
+  darwin/amd64
+  windows/386
+  windows/amd64
+  windows/arm64
 )
-# 脚本当前目录名
-project_name="${project_path##*/}"
 
-# 获得所有受支持平台的列表
-#os_arch_array=($(go tool dist list))
-#for i in "${!os_arch_array[@]}"; do
-#  item=${array[i]}
-os_arch_array=$(go tool dist list)
+mkdir -p build
 
-# 保存默认分隔符
-OLD_IFS="$IFS"
-for item in ${os_arch_array}; do
-  # array=(${item//\// }) # 替换\为空格（IFS的默认分隔符）
-  # 指定分隔符
-  IFS="/"
-  array=(${item})
-
-  os=${array[0]}
-  arch=${array[1]}
+for target in "${targets[@]}"; do
+  os=${target%/*}
+  arch=${target#*/}
   binary_file=${project_name}_${os}_${arch}
 
-  # 忽略以下平台的编译
-  if [[ "$os" == "android" ]] || [[ "$os" == "ios" ]] || [[ "$os" == "darwin" && "$arch" == *arm* ]]; then
-    continue
-  fi
-#  if [ "$os" != "linux" ] || [ "$arch" != "amd64" ]; then
-#    continue
-#  fi
-
-  # 设置变量
-  export GOOS="$os" GOARCH="$arch"
-
-  echo "环境变量设置成功：$GOOS------$GOARCH"
-
-  # 指定编译的二进制文件名
-  if [ "$os" == "windows" ]; then
-    binary_file="$binary_file".exe
+  # Windows 产物追加 .exe 后缀
+  if [ "$os" = "windows" ]; then
+    binary_file=${binary_file}.exe
   fi
 
-  # 编译文件不同的系统架构使用不同的命令参数
-  if [ "$os" == "android" ]; then
-    # 开启 CGO
-    # export CGO_ENABLED=1
-    # flags="-s -w -linkmode=external -extldflags=-pie"
-    : # 占位
-  elif [ "$os" == "darwin" ]; then
-    # 开启 CGO
-    # export CGO_ENABLED=1
-    flags="-s -w"
-  elif [ "$os" == "windows" ]; then
-    # 交叉编译不支持 CGO 所以要禁用它
-    # export CGO_ENABLED=0
-    # flags="-s -w -H windowsgui"
-    : # 占位
-  else
-    # 交叉编译不支持 CGO 所以要禁用它
-    export CGO_ENABLED=0
-    flags="-s -w"
-  fi
-  # 编译二进制文件并输出到build目录（nomsgpack 剔除 gin 未使用的 msgpack 绑定）
-  go build -tags nomsgpack -ldflags=$flags -o "build/$binary_file" -buildvcs=false -trimpath
+  # 交叉编译一律关闭 CGO
+  export GOOS=$os GOARCH=$arch CGO_ENABLED=0
+
+  echo "编译 ${os}/${arch} -> build/${binary_file}"
+  # nomsgpack 剔除 gin 未使用的 msgpack 绑定
+  go build -tags nomsgpack -ldflags="-s -w" -o "build/${binary_file}" -buildvcs=false -trimpath
 done
 
-# 还原默认分隔符
-IFS="$OLD_IFS"
-
-# 编译完成清理缓存
-go clean -cache
+echo "构建完成，产物位于 build/"
