@@ -8,6 +8,7 @@ Go 1.27 + Gin 的单二进制工具站，静态资源通过 `//go:embed static` 
 - `nginxfmt/`：NGINX 配置格式化纯函数；`testdata/` 存放输入与黄金期望。
 - `reptile/`：外部抓取与服务（SVP 聚合器、NetSarang 下载服务、ChromeDP 辅助）；来源/客户端可注入，便于离线测试。
 - `tempmail/`：temp-mail.io 临时邮箱客户端，轮询使用 ticker，客户端可注入 base URL。
+- `webhook/`：Git push webhook 多平台识别、验签、载荷解析与串行部署队列；配置文件 `config/webhook.json`（示例 `config/webhook.example.json`），日志写入工作目录下 `logs/`。
 - `utils/`：仅保留实际被引用的基础函数（HTTP、字符串、时间）；不要堆放通用工具。
 - `static/`：前端页面、脚本与样式；根目录 `main.go`、`app.go`、`controller.go`、`result.go` 负责启动、路由、handler 与统一响应。
 
@@ -20,6 +21,7 @@ Go 1.27 + Gin 的单二进制工具站，静态资源通过 `//go:embed static` 
 - 共享可变状态必须加锁；并发刷新使用单飞标记，释放放在 `defer`；网络请求传递 `context`。
 - 抓取类改动保持目标 URL、请求参数、解析规则与合并内容不变。
 - 生成文件（如 MobaXterm zip）在内存中构造并直接响应，不写入程序目录。
+- webhook 验签必须基于原始请求体并使用常量时间比较；新增平台在 `webhook/provider.go` 注册，并补齐事件判定、验签与仓库键提取的单元测试。
 - 修改接口路径或响应字段时，同步修改 `static/js/index.js` 等前端调用方。
 
 ## 测试约定
