@@ -16,6 +16,7 @@
 - **HTML to PDF**：上传 `.html` 文件，支持纸张、方向与边距设置；提供 `gopdfgo`（默认）与 `folio` 两个纯 Go 引擎，内嵌中文字体与 Emoji 字体，远程资源抓取会拦截内网地址
 - **OCR 文字识别**：支持 PaddleOCR 通用文字识别、DdddOCR 验证码识别与文本区域检测
 - **Markdown 编辑器**：实时编辑与预览、拖动分隔条调整宽度、导出 PDF、新标签页阅读
+- **Webhook 自动部署**：`POST /webhook` 接收 GitHub / Gitea / Gogs 的 push webhook，校验 HMAC 签名后按 `config/webhook.json` 顺序执行部署脚本并记录日志
 - **其他**：全站中英文切换、系统信息查看
 
 ## 技术栈
@@ -60,6 +61,15 @@ bash go_pack_embed.sh
 - **OCR 资源**：启动时检查 `config/ocr/`，缺失的模型与 ONNX Runtime 动态库自动从 HuggingFace 下载，失败时回退 ModelScope。下载失败不阻止服务启动，OCR 请求会提示模型未就绪。
 - **Chrome / Chromium**：仅浏览器兜底需要，其余功能不依赖 Chrome。
 
+### Webhook 自动部署
+
+`POST /webhook` 接收 GitHub / Gitea / Gogs 的 push 事件，校验事件头与 HMAC 签名后，将部署任务按仓库配置串行执行并记录日志。
+
+- 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`。
+- 以仓库全名（如 `owner/repo`）为键配置 `secret`、`commands`（通过 `sh` 依次执行的脚本列表）与可选 `logfile`（默认 `webhook.log`）。
+- 部署任务串行执行，日志写入 `logs/` 目录下的仓库日志文件。
+- 每次请求都会重新读取配置文件，修改后无需重启服务。
+
 ## 项目结构
 
 ```
@@ -71,6 +81,7 @@ bash go_pack_embed.sh
 ├── tempmail/     temp-mail.io 临时邮箱客户端
 ├── html2pdf/     HTML 转 PDF 引擎与内嵌字体
 ├── ocr/          OCR 引擎封装与模型资源管理
+├── webhook/      Webhook 配置、签名校验、载荷解析与串行部署队列
 ├── utils/        通用基础函数
 ├── static/       前端页面、脚本与样式（go:embed 内嵌）
 ├── config/ocr/   OCR 模型与动态库（首次启动自动下载）
