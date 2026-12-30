@@ -1706,3 +1706,13 @@ func TestWebhookRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 }
+
+func TestNewHTTPServerSetsReadHeaderTimeout(t *testing.T) {
+	srv := newHTTPServer(":0", http.NotFoundHandler())
+	if srv.Addr != ":0" {
+		t.Fatalf("Addr = %q", srv.Addr)
+	}
+	if srv.ReadHeaderTimeout != readHeaderTimeout {
+		t.Fatalf("ReadHeaderTimeout = %s, want %s", srv.ReadHeaderTimeout, readHeaderTimeout)
+	}
+}

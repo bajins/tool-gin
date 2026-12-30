@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"html/template"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 	"tool-gin/ocr"
 	"tool-gin/reptile"
+	"tool-gin/webhook"
 
 	"github.com/gin-contrib/static"
 	"github.com/gin-gonic/gin"
@@ -72,6 +78,24 @@ func FilterNoCache(c *gin.Context) {
 // 随 Port() 中的 flag.Parse() 一并解析。
 var webhookConfigPath = flag.String("webhook-config", "config/webhook.json", "webhook 配置文件路径")
 
+// webhookTimeout 是 webhook 单条部署命令的超时时间，注册在全局 flag 集，
+// 随 Port() 中的 flag.Parse() 一并解析。
+var webhookTimeout = flag.Duration("webhook-timeout", 10*time.Minute, "webhook 单条部署命令超时时间")
+
+const (
+	// readHeaderTimeout 限制读取请求头的时长，防止慢速请求头攻击；
+	// 不设置读写超时，避免中断 OCR/PDF 等长耗时请求。
+	readHeaderTimeout = 10 * time.Second
+	// shutdownTimeout 是优雅退出时 HTTP 服务与部署任务共享的总预算。
+	shutdownTimeout = 30 * time.Second
+)
+
+// newHTTPServer 创建 HTTP 服务器，仅设置 ReadHeaderTimeout。
+// addr 为监听地址；handler 为根路由。
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
+}
+
 // Port 获取传入参数的端口，如果没传默认值为8000
 func Port() (port string) {
 	flag.StringVar(&port, "p", "8000", "默认端口:8000")
@@ -117,8 +141,20 @@ func newRouter() *gin.Engine {
 	return router
 }
 
-// 配置gin（路由、中间件）并监听运行
+// 配置gin（路由、中间件）并监听运行，收到中断信号后优雅退出
 func run() {
+	addr := Port() // 解析 flag，必须在读取 webhookTimeout 之前
+	if *webhookTimeout <= 0 {
+		log.Fatalf("启动参数无效: -webhook-timeout 必须 > 0（当前 %s）", *webhookTimeout)
+	}
+	webhookTasks = webhook.NewQueue("logs", nil, nil, webhook.Options{CommandTimeout: *webhookTimeout})
+	// 启动时先加载一次配置，仅用于日志提示；失败不阻止启动，收到请求时会重试
+	if err := webhookConfigs.Reload(*webhookConfigPath); err != nil {
+		log.Println("加载 webhook 配置失败（收到请求时会重试）:", err)
+	} else if cfg, ok := webhookConfigs.Get(); ok {
+		log.Println("webhook 已加载仓库:", cfg.RepoNames())
+	}
+
 	ctx := context.Background()
 	reptile.StartSvpTasks(ctx)
 	reptile.StartNetsarangTasks(ctx)
@@ -127,8 +163,27 @@ func run() {
 		log.Println("OCR 模型准备失败:", err)
 	}
 
-	router := newRouter()
-	if err := router.Run(Port()); err != nil {
-		log.Fatal(err)
+	srv := newHTTPServer(addr, newRouter())
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ListenAndServe() }()
+	log.Printf("service starting... %s", addr)
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	case sig := <-sigCh:
+		log.Printf("收到信号 %s，开始优雅退出", sig)
+		// HTTP 服务与部署任务共享同一份关闭预算
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Println("HTTP 服务关闭超时:", err)
+		}
+		if err := webhookTasks.Shutdown(shutdownCtx); err != nil {
+			log.Println("部署任务未在期限内完成:", err)
+		}
 	}
 }
