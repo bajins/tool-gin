@@ -1299,8 +1299,13 @@ func (f *fakeWebhookEnqueuer) Enqueue(task webhook.Task) {
 
 func setupWebhookTest(t *testing.T) *fakeWebhookEnqueuer {
 	t.Helper()
-	cfgPath := filepath.Join(t.TempDir(), "webhook.json")
 	content := `{"repositories":{"owner/repo":{"secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`
+	return setupWebhookTestWithConfig(t, content)
+}
+
+func setupWebhookTestWithConfig(t *testing.T, content string) *fakeWebhookEnqueuer {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "webhook.json")
 	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1382,6 +1387,20 @@ func TestWebhookAcceptsFormPayload(t *testing.T) {
 	}
 }
 
+func TestWebhookAcceptsForgejo(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":        "application/json",
+		"X-Forgejo-Event":     "push",
+		"X-Forgejo-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+		t.Fatalf("status = %d, tasks = %d", w.Code, len(fake.tasks))
+	}
+}
+
 func TestWebhookRejectsInvalidRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := `{"repository":{"full_name":"owner/repo"}}`
@@ -1433,6 +1452,38 @@ func TestWebhookRejectsInvalidRequests(t *testing.T) {
 				t.Fatalf("task should not be queued: %#v", fake.tasks)
 			}
 		})
+	}
+}
+
+func TestWebhookRejectsUnknownProvider(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	w := postWebhook(newRouter(), `{}`, map[string]string{
+		"Content-Type": "application/json",
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(fake.tasks) != 0 {
+		t.Fatalf("task should not be queued: %#v", fake.tasks)
+	}
+}
+
+func TestWebhookRejectsProviderMismatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	content := `{"repositories":{"owner/repo":{"provider":"github","secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`
+	fake := setupWebhookTestWithConfig(t, content)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(fake.tasks) != 0 {
+		t.Fatalf("task should not be queued: %#v", fake.tasks)
 	}
 }
 

@@ -1,59 +1,64 @@
-// verify.go 实现 webhook 事件类型与签名的校验逻辑。
-// 兼容 Gitea、Gogs 与 GitHub 的事件头及签名头：事件头按 Gitea → Gogs → GitHub
-// 顺序取第一个非空值；签名头按 GitHub SHA-256 → GitHub SHA-1 → Gitea → Gogs
-// 顺序取第一个非空值，命中即按对应格式校验，失败不回退到后续头，避免降级绕过。
+// verify.go 实现 webhook 签名校验逻辑。
+// 本任务覆盖 GitHub、Gitea、Gogs 与 Forgejo 的 HMAC 签名：
+// GitHub 优先 X-Hub-Signature-256（sha256= 前缀），缺失时回退 X-Hub-Signature（sha1= 前缀）；
+// Gitea、Gogs 分别为 X-Gitea-Signature、X-Gogs-Signature（纯 hex HMAC-SHA256）；
+// Forgejo 优先 X-Forgejo-Signature，缺失时回退 X-Gitea-Signature（纯 hex HMAC-SHA256）。
+// 签名头命中后失败即返回 false，不再回退到其他签名头，避免降级绕过。
 package webhook
 
 import (
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"hash"
 	"net/http"
 	"strings"
+	"time"
 )
 
-// eventHeaders 是各平台事件头名称，按优先级从高到低排列。
-var eventHeaders = []string{"X-Gitea-Event", "X-Gogs-Event", "X-GitHub-Event"}
-
-// VerifyEvent 校验请求是否由指定事件类型触发。
-// header 是 webhook 请求头；event 是期望的事件名（如 "push"）。
-// 依次读取 Gitea、Gogs、GitHub 事件头，取第一个非空值判断是否等于 event；
-// 事件头全部缺失或不匹配时返回 false。
-func VerifyEvent(header http.Header, event string) bool {
-	for _, name := range eventHeaders {
-		if value := headerFirstValue(header, name); value != "" {
-			return value == event
+// VerifySignature 校验 webhook 请求体的签名。
+// provider 是已识别的来源平台；header 是 webhook 请求头；body 是原始请求体字节；
+// config 是仓库配置，校验使用其中的 Secret；now 是当前时间，
+// 供带时间戳校验的平台（如 Gitee）使用，本任务覆盖的平台不读取。
+// 签名头缺失、格式错误或不匹配时返回 false；暂未实现验签的平台一律返回 false。
+func VerifySignature(provider Provider, header http.Header, body []byte, config RepositoryConfig, now time.Time) bool {
+	switch provider {
+	case ProviderGitHub:
+		// 新版 SHA-256 头优先，命中后不因失败回退到 SHA-1，避免降级绕过。
+		if sig := headerFirstValue(header, "X-Hub-Signature-256"); sig != "" {
+			hexSig, ok := cutSignature(sig, "sha256")
+			return ok && verifyPlainSignature(hexSig, sha256.New, body, config.Secret)
 		}
+		if sig := headerFirstValue(header, "X-Hub-Signature"); sig != "" {
+			hexSig, ok := cutSignature(sig, "sha1")
+			return ok && verifyPlainSignature(hexSig, sha1.New, body, config.Secret)
+		}
+		return false
+	case ProviderGitea:
+		sig := headerFirstValue(header, "X-Gitea-Signature")
+		return sig != "" && verifyPlainSignature(sig, sha256.New, body, config.Secret)
+	case ProviderGogs:
+		sig := headerFirstValue(header, "X-Gogs-Signature")
+		return sig != "" && verifyPlainSignature(sig, sha256.New, body, config.Secret)
+	case ProviderForgejo:
+		// Forgejo 自带签名头存在时以其为准，失败也不回退。
+		if sig := headerFirstValue(header, "X-Forgejo-Signature"); sig != "" {
+			return verifyPlainSignature(sig, sha256.New, body, config.Secret)
+		}
+		if sig := headerFirstValue(header, "X-Gitea-Signature"); sig != "" {
+			return verifyPlainSignature(sig, sha256.New, body, config.Secret)
+		}
+		return false
 	}
 	return false
 }
 
-// VerifySignature 校验 webhook 请求体的 HMAC 签名。
-// header 是 webhook 请求头；body 是原始请求体字节；secret 是仓库配置的密钥。
-// 按 GitHub SHA-256、GitHub SHA-1、Gitea、Gogs 签名头的顺序取第一个非空值，
-// 命中后按对应格式校验，失败即返回 false 且不回退到其他签名头；
-// 所有签名头均缺失时返回 false。
-func VerifySignature(header http.Header, body []byte, secret string) bool {
-	// GitHub 新版签名头带 "sha256=" 前缀，优先级最高。
-	if sig := headerFirstValue(header, "X-Hub-Signature-256"); sig != "" {
-		hexSig, ok := cutSignature(sig, "sha256")
-		return ok && verifyPlainSignature(hexSig, sha256.New, body, secret)
-	}
-	// 旧版 GitHub 签名头带 "sha1=" 前缀，仅在 SHA-256 头缺失时生效。
-	if sig := headerFirstValue(header, "X-Hub-Signature"); sig != "" {
-		hexSig, ok := cutSignature(sig, "sha1")
-		return ok && verifyPlainSignature(hexSig, sha1.New, body, secret)
-	}
-	// Gitea 与 Gogs 签名头为纯 hex 的 HMAC-SHA256。
-	if sig := headerFirstValue(header, "X-Gitea-Signature"); sig != "" {
-		return verifyPlainSignature(sig, sha256.New, body, secret)
-	}
-	if sig := headerFirstValue(header, "X-Gogs-Signature"); sig != "" {
-		return verifyPlainSignature(sig, sha256.New, body, secret)
-	}
-	return false
+// constantTimeEqual 以常量时间比较两个字符串是否相等。
+// a、b 是待比较的字符串；明文令牌类校验使用它，避免定时侧信道泄露匹配位置。
+func constantTimeEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // headerFirstValue 按名称读取请求头的第一个值，匹配时忽略大小写。

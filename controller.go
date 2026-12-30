@@ -593,18 +593,16 @@ type webhookEnqueuer interface {
 // webhookTasks 是部署任务队列，任务日志写入程序目录下的 logs 目录。
 var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil)
 
-// Webhook 处理 Gitea/Gogs/GitHub 的 push webhook 并投递部署任务。
+// Webhook 处理受支持平台的 push webhook 并投递部署任务。
 // c 为当前请求上下文，按以下顺序校验并响应：
-// 事件类型不是 push 返回 400；请求体读取失败返回 400，超过 webhookMaxBody 返回 413；
-// 载荷解析失败返回 400；配置文件加载失败记录日志并返回 500；
-// 推送仓库未配置返回 404；签名校验失败返回 401；
+// 请求体读取失败返回 400，超过 webhookMaxBody 返回 413；
+// 载荷解析失败、事件不是 push、平台无法识别均返回 400；
+// 配置文件加载失败记录日志并返回 500；
+// 推送仓库未配置或平台与仓库配置不匹配返回 404；签名校验失败返回 401；
 // 全部通过后将任务入队并返回成功。
 func Webhook(c *gin.Context) {
-	if !webhook.VerifyEvent(c.Request.Header, "push") {
-		respondError(c, http.StatusBadRequest, localize(c, "不支持的事件类型", "Unsupported event type"))
-		return
-	}
-	// 限制请求体上限，防止超大载荷耗尽内存
+	// 限制请求体上限，防止超大载荷耗尽内存。
+	// 必须先读体再识别平台：Azure DevOps 等平台没有事件头，平台识别依赖载荷内容。
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, webhookMaxBody)
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -616,9 +614,16 @@ func Webhook(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, localize(c, "读取请求体失败", "Failed to read request body"))
 		return
 	}
-	repo, err := webhook.ParsePushPayload(c.Request.Header.Get("Content-Type"), body)
+	event, err := webhook.ParsePush(c.Request.Header, c.Request.Header.Get("Content-Type"), body)
 	if err != nil {
-		respondError(c, http.StatusBadRequest, localize(c, "载荷解析失败", "Failed to parse payload"))
+		switch {
+		case errors.Is(err, webhook.ErrNotPush):
+			respondError(c, http.StatusBadRequest, localize(c, "不支持的事件类型", "Unsupported event type"))
+		case errors.Is(err, webhook.ErrUnknownProvider):
+			respondError(c, http.StatusBadRequest, localize(c, "不支持的 webhook 平台", "Unsupported webhook platform"))
+		default:
+			respondError(c, http.StatusBadRequest, localize(c, "载荷解析失败", "Failed to parse payload"))
+		}
 		return
 	}
 	cfg, err := webhook.LoadConfig(*webhookConfigPath)
@@ -627,15 +632,16 @@ func Webhook(c *gin.Context) {
 		respondError(c, http.StatusInternalServerError, localize(c, "加载 webhook 配置失败", "Failed to load webhook configuration"))
 		return
 	}
-	repoConf, ok := cfg.Repositories[repo]
-	if !ok {
+	repoConf, ok := cfg.Repositories[event.Repo]
+	// 配置限定的平台与识别结果不一致时按仓库未配置处理，不泄露配置细节。
+	if !ok || repoConf.Provider != "" && repoConf.Provider != string(event.Provider) {
 		respondError(c, http.StatusNotFound, localize(c, "仓库未配置", "Repository is not configured"))
 		return
 	}
-	if !webhook.VerifySignature(c.Request.Header, body, repoConf.Secret) {
+	if !webhook.VerifySignature(event.Provider, c.Request.Header, body, repoConf, time.Now()) {
 		respondError(c, http.StatusUnauthorized, localize(c, "签名校验失败", "Signature verification failed"))
 		return
 	}
-	webhookTasks.Enqueue(webhook.Task{Repo: repo, Logfile: repoConf.Logfile, Commands: repoConf.Commands})
+	webhookTasks.Enqueue(webhook.Task{Repo: event.Repo, Logfile: repoConf.Logfile, Commands: repoConf.Commands})
 	respondOK(c, localize(c, "已接收部署任务", "Deployment task queued"), nil)
 }
