@@ -118,7 +118,8 @@ func TestWaitMessageTimeoutIncludesLastPollError(t *testing.T) {
 	defer srv.Close()
 	acc := &Account{client: NewClient(srv.URL), address: "a@example.test"}
 	acc.client.pollInterval = 5 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	// 超时需覆盖至少两次轮询，避免并行测试负载下只完成首次请求而丢失最后一次轮询错误
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	_, err := acc.WaitMessage(ctx)
 	if !errors.Is(err, context.DeadlineExceeded) {
