@@ -88,9 +88,9 @@ func decodePayload(contentType string, body []byte) (map[string]any, error) {
 
 // isPushEvent 判断已识别平台的事件是否为 push。
 // provider 是识别出的平台；header 是 webhook 请求头；payload 是已解析的载荷。
-// GitHub/Gitea/Gogs 读取各自事件头是否等于 "push"；Forgejo 优先读 X-Forgejo-Event，
-// 缺失时回退 X-Gitea-Event（Codeberg 仍发 Gitea 头）；GitLab 与 Gitee 的事件值为
-// "Push Hook"，Gitee 还需排除 X-Gitee-Ping: true 的连通性测试；Bitbucket Cloud 与
+// GitHub/Gitea/Gogs 读取各自事件头是否等于 "push"；Forgejo 读取 X-Forgejo-Event
+// （平台识别已要求该头存在，仅带 Gitea 兼容头的请求会被识别为 gitea）；GitLab 与 Gitee
+// 的事件值为 "Push Hook"，Gitee 还需排除 X-Gitee-Ping: true 的连通性测试；Bitbucket Cloud 与
 // Bitbucket Data Center 分别以 X-Event-Key 的 repo:push、repo:refs_changed 表示 push；
 // Azure DevOps 以载荷 eventType 等于 "git.push" 表示 push；CODING 以 X-Coding-Event
 // 等于 "push" 表示 push。其他情况一律视为非 push。
@@ -103,11 +103,7 @@ func isPushEvent(provider Provider, header http.Header, payload map[string]any) 
 	case ProviderGogs:
 		return headerFirstValue(header, "X-Gogs-Event") == "push"
 	case ProviderForgejo:
-		// Forgejo 自带事件头存在时以其为准，不再看 Gitea 头。
-		if event := headerFirstValue(header, "X-Forgejo-Event"); event != "" {
-			return event == "push"
-		}
-		return headerFirstValue(header, "X-Gitea-Event") == "push"
+		return headerFirstValue(header, "X-Forgejo-Event") == "push"
 	case ProviderGitLab:
 		return headerFirstValue(header, "X-Gitlab-Event") == "Push Hook"
 	case ProviderGitee:
