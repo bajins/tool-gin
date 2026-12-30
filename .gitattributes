@@ -13,6 +13,8 @@
 # Set default behavior to automatically normalize line endings.
 ###############################################################################
 * text=auto
+# Go sources stay LF on every checkout; CRLF checkouts break gofmt on Windows.
+*.go text eol=lf
 ###############################################################################
 # Set default behavior for command prompt diff.
 #
