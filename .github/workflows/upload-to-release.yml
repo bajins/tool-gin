@@ -31,5 +31,4 @@ jobs:
           file: "build/tool-gin*"
           tags: true
           draft: false
-          update_latest_release: true
           token: ${{ secrets.PERSONAL_TOKEN }}
