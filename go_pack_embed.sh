@@ -15,6 +15,7 @@ targets=(
   linux/arm64
   linux/loong64
   darwin/amd64
+  darwin/arm64
   windows/386
   windows/amd64
   windows/arm64
