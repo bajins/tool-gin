@@ -41,6 +41,25 @@ func TestLoadConfigKeepsExplicitLogfile(t *testing.T) {
 	}
 }
 
+func TestLoadConfigProviderAndUsername(t *testing.T) {
+	path := writeConfigFile(t, `{"repositories":{"o/r":{"provider":"gitlab","username":"deploy","secret":"s","commands":["a.sh"]}}}`)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := cfg.Repositories["o/r"]
+	if repo.Provider != "gitlab" || repo.Username != "deploy" {
+		t.Fatalf("unexpected repo config: %#v", repo)
+	}
+}
+
+func TestLoadConfigRejectsUnknownProvider(t *testing.T) {
+	path := writeConfigFile(t, `{"repositories":{"o/r":{"provider":"gitbucket","secret":"s","commands":["a.sh"]}}}`)
+	if _, err := LoadConfig(path); err == nil {
+		t.Fatal("expected error for unknown provider")
+	}
+}
+
 func TestLoadConfigRejectsInvalid(t *testing.T) {
 	cases := map[string]string{
 		"invalid json":   `{`,

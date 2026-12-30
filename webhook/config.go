@@ -1,6 +1,7 @@
 // Package webhook 实现 webhook 推送部署的配置加载与校验。
-// 配置为 JSON 文件，按仓库名映射到密钥、日志文件与推送后执行的命令列表；
-// 加载时要求每个仓库的 secret 非空且 commands 非空，logfile 缺省为 webhook.log。
+// 配置为 JSON 文件，按仓库名映射到密钥、来源平台限定、日志文件与推送后执行的命令列表；
+// 加载时要求每个仓库的 secret 非空且 commands 非空，provider 非空时必须为受支持的平台名，
+// logfile 缺省为 webhook.log。
 package webhook
 
 import (
@@ -17,6 +18,11 @@ const defaultLogfile = "webhook.log"
 type RepositoryConfig struct {
 	// Secret 是校验推送签名使用的密钥，加载时校验去空白后非空。
 	Secret string `json:"secret"`
+	// Provider 是限定的来源平台名（如 "github"），非空时请求来源必须与之匹配，
+	// 空串表示自动识别平台；加载时校验必须为受支持的平台名。
+	Provider string `json:"provider"`
+	// Username 是 Azure DevOps Basic Auth 的用户名，仅该平台校验用户名时使用。
+	Username string `json:"username"`
 	// Logfile 是部署日志文件路径，缺省时填充 defaultLogfile。
 	Logfile string `json:"logfile"`
 	// Commands 是推送校验通过后依次执行的命令列表，加载时要求非空。
@@ -49,6 +55,10 @@ func LoadConfig(path string) (Config, error) {
 		// 没有可执行命令的仓库配置无实际意义，直接拒绝。
 		if len(repo.Commands) == 0 {
 			return Config{}, fmt.Errorf("repository %q: commands is required", name)
+		}
+		// provider 非空时必须是受支持的平台名，避免拼写错误使平台限定被静默跳过。
+		if _, ok := parseProvider(repo.Provider); !ok {
+			return Config{}, fmt.Errorf("repository %q: unsupported provider %q", name, repo.Provider)
 		}
 		if repo.Logfile == "" {
 			repo.Logfile = defaultLogfile
