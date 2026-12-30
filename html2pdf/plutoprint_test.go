@@ -1,8 +1,8 @@
 package html2pdf
 
-// PlutoPrint 测试集：运行时从 GitHub Releases 下载 PlutoBook CLI 并渲染真实页面样本，
+// PlutoPrint 测试集：运行时从 GitHub Releases 解析并下载 PlutoBook CLI 渲染真实页面样本，
 // 验证集成可用并输出 PDF。下载包缓存到 build/plutoprint-test/cache/；
-// 下载失败（如离线环境）或平台无官方发布包时自动跳过，不参与正式编译与发布。
+// 平台无官方发布包、下载失败（如离线环境）时自动跳过，不参与正式编译与发布。
 
 import (
 	"archive/tar"
@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,41 +28,53 @@ import (
 )
 
 const (
-	// plutoprintReleaseTag 是测试集使用的 PlutoBook 发布版本。
-	plutoprintReleaseTag = "v0.21.0"
-	// plutoprintReleaseURL 是 PlutoBook GitHub Releases 的下载地址前缀。
-	plutoprintReleaseURL = "https://github.com/plutoprint/plutobook/releases/download/" + plutoprintReleaseTag + "/"
+	// plutoprintReleasesAPI 列出 PlutoBook 全部发布版本（新→旧），用于挑选含当前平台发布包的最新版本。
+	plutoprintReleasesAPI = "https://api.github.com/repos/plutoprint/plutobook/releases?per_page=30"
+	// plutoprintAPITimeout 是查询发布列表的超时时间。
+	plutoprintAPITimeout = 30 * time.Second
 	// plutoprintDownloadTimeout 是下载发布包的整体超时时间。
 	plutoprintDownloadTimeout = 5 * time.Minute
 	// plutoprintMaxDownloadBytes 是发布包大小上限，防止异常响应占满磁盘。
 	plutoprintMaxDownloadBytes = 128 << 20
 )
 
-// plutoprintRelease 描述从 GitHub Releases 下载的官方 PlutoBook 包。
+// plutoprintRelease 描述从 GitHub Releases 选中的官方发布包。
 type plutoprintRelease struct {
+	tag    string // 发布标签，如 v0.21.0
 	asset  string // 发布包文件名
-	sha256 string // 发布包 SHA-256，取自 GitHub Release API 的 digest
-	cli    string // 解压目录内 CLI 的相对路径
+	url    string // 下载地址
+	sha256 string // 发布包 SHA-256（取自 GitHub API digest，可能为空）
 }
 
-// plutoprintReleases 是各平台运行时下载的官方发布包。
-// PlutoBook Releases v0.21.0 仅提供 win-x64、linux-x64、macos-arm64 三个包，linux/arm64 无官方产物。
-var plutoprintReleases = map[string]plutoprintRelease{
-	"windows/amd64": {
-		asset:  "plutobook-0.21.0-win-x64.zip",
-		sha256: "4f6499ac0f8d396895c6a0b97eaee0736fe05f74f0f20bd9080531af2b10a8cc",
-		cli:    "plutobook-win-x64/bin/html2pdf.exe",
+// plutoprintAssetMatchers 按 GOOS/GOARCH 匹配各版本的发布包文件名。
+// 各版本资产命名并不统一（如 win-x64 与旧的 win64），且部分版本只发布了部分平台，
+// 因此按平台特征匹配并在版本列表中向下寻找第一个包含匹配资产的版本。
+var plutoprintAssetMatchers = map[string]func(name string) bool{
+	"windows/amd64": func(name string) bool {
+		n := strings.ToLower(name)
+		return strings.HasSuffix(n, ".zip") && strings.Contains(n, "win") && !strings.Contains(n, "arm")
 	},
-	"linux/amd64": {
-		asset:  "plutobook-0.21.0-linux-x64.tar.gz",
-		sha256: "c271692871dc5b697d3db73003e1062390c1b1f4b4703e86936d557affbcd23f",
-		cli:    "plutobook-linux-x64/tools/html2pdf",
+	"linux/amd64": func(name string) bool {
+		n := strings.ToLower(name)
+		return strings.HasSuffix(n, ".tar.gz") && strings.Contains(n, "linux") &&
+			(strings.Contains(n, "x64") || strings.Contains(n, "amd64") || strings.Contains(n, "x86_64"))
 	},
-	"darwin/arm64": {
-		asset:  "plutobook-0.21.0-macos-arm64.tar.gz",
-		sha256: "9ebbd70584782ac63deb2a12051b73d689f36c8bdbf5daf075068ffd690f447a",
-		cli:    "plutobook-macos-arm64/tools/html2pdf",
+	"darwin/arm64": func(name string) bool {
+		n := strings.ToLower(name)
+		return strings.HasSuffix(n, ".tar.gz") && strings.Contains(n, "macos") && strings.Contains(n, "arm64")
 	},
+}
+
+// githubRelease 是 GitHub Releases API 返回的最小字段集合。
+type githubRelease struct {
+	TagName    string `json:"tag_name"`
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Assets     []struct {
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+		Digest             string `json:"digest"`
+	} `json:"assets"`
 }
 
 // plutoprintCLIPath 返回当前平台可用的 PlutoBook CLI 绝对路径。
@@ -69,11 +82,177 @@ var plutoprintReleases = map[string]plutoprintRelease{
 func plutoprintCLIPath(t *testing.T) string {
 	t.Helper()
 	key := runtime.GOOS + "/" + runtime.GOARCH
-	rel, ok := plutoprintReleases[key]
+	match, ok := plutoprintAssetMatchers[key]
 	if !ok {
 		t.Skipf("no plutoprint release available for %s", key)
 	}
-	return makeExecutable(t, ensurePlutoprintRelease(t, rel))
+	return makeExecutable(t, ensurePlutoprintCLI(t, key, match))
+}
+
+// ensurePlutoprintCLI 解析当前平台最新可用的发布包并返回其 CLI 绝对路径。
+// t 为当前测试；key 为 GOOS/GOARCH；match 为发布包文件名匹配函数。
+// 已缓存时直接复用；查询发布列表失败时回退到上次成功解析的缓存，仍不可用则跳过测试。
+func ensurePlutoprintCLI(t *testing.T, key string, match func(string) bool) string {
+	t.Helper()
+	cacheRoot, err := filepath.Abs(filepath.Join("..", "build", "plutoprint-test", "cache"))
+	if err != nil {
+		t.Fatalf("resolve cache dir: %v", err)
+	}
+	stateFile := filepath.Join(cacheRoot, strings.ReplaceAll(key, "/", "-")+".asset")
+
+	rel, err := fetchLatestPlutoprintRelease(key, match)
+	if err != nil {
+		// 离线或 GitHub API 受限时回退到上次成功解析并缓存的发布包。
+		if asset, readErr := readCachedAsset(stateFile); readErr == nil {
+			if cli := findPlutoprintCLI(filepath.Join(cacheRoot, assetBase(asset))); cli != "" {
+				return cli
+			}
+		}
+		t.Skipf("resolve latest plutoprint release failed (offline?): %v", err)
+	}
+
+	cacheDir := filepath.Join(cacheRoot, assetBase(rel.asset))
+	if cli := findPlutoprintCLI(cacheDir); cli != "" {
+		writeCachedAsset(t, stateFile, rel.asset)
+		return cli
+	}
+
+	if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+		t.Fatalf("create cache dir: %v", err)
+	}
+	archive := filepath.Join(cacheRoot, rel.asset)
+	if err := downloadPlutoprintRelease(rel.url, archive); err != nil {
+		t.Skipf("download plutoprint release %s failed (offline?): %v", rel.asset, err)
+	}
+	defer os.Remove(archive)
+	if rel.sha256 != "" {
+		if err := verifySHA256(archive, rel.sha256); err != nil {
+			t.Fatalf("verify plutoprint release %s: %v", rel.asset, err)
+		}
+	}
+	// 先解压到临时目录，成功后再替换缓存，避免中断留下半成品。
+	tmpDir := cacheDir + ".tmp"
+	if err := os.RemoveAll(tmpDir); err != nil {
+		t.Fatalf("clean temp dir: %v", err)
+	}
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatalf("create temp dir: %v", err)
+	}
+	if strings.HasSuffix(rel.asset, ".zip") {
+		err = extractZip(archive, tmpDir)
+	} else {
+		err = extractTarGz(archive, tmpDir)
+	}
+	if err != nil {
+		os.RemoveAll(tmpDir)
+		t.Fatalf("extract plutoprint release %s: %v", rel.asset, err)
+	}
+	if err := os.RemoveAll(cacheDir); err != nil {
+		t.Fatalf("replace cache dir: %v", err)
+	}
+	if err := os.Rename(tmpDir, cacheDir); err != nil {
+		t.Fatalf("move extracted release into cache: %v", err)
+	}
+	cli := findPlutoprintCLI(cacheDir)
+	if cli == "" {
+		t.Fatalf("plutoprint release %s does not contain %s", rel.asset, plutoprintCLIName())
+	}
+	writeCachedAsset(t, stateFile, rel.asset)
+	t.Logf("downloaded plutoprint %s (%s)", rel.asset, rel.tag)
+	return cli
+}
+
+// fetchLatestPlutoprintRelease 查询 GitHub Releases，返回第一个包含当前平台发布包的正式版本。
+// key 为 GOOS/GOARCH，仅用于错误信息；match 为发布包文件名匹配函数。
+func fetchLatestPlutoprintRelease(key string, match func(string) bool) (plutoprintRelease, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), plutoprintAPITimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, plutoprintReleasesAPI, nil)
+	if err != nil {
+		return plutoprintRelease{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return plutoprintRelease{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return plutoprintRelease{}, fmt.Errorf("github api status %s", resp.Status)
+	}
+	var releases []githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases); err != nil {
+		return plutoprintRelease{}, fmt.Errorf("decode releases: %w", err)
+	}
+	for _, r := range releases {
+		if r.Draft || r.Prerelease {
+			continue
+		}
+		for _, a := range r.Assets {
+			if !match(a.Name) {
+				continue
+			}
+			return plutoprintRelease{
+				tag:    r.TagName,
+				asset:  a.Name,
+				url:    a.BrowserDownloadURL,
+				sha256: strings.TrimPrefix(a.Digest, "sha256:"),
+			}, nil
+		}
+	}
+	return plutoprintRelease{}, fmt.Errorf("no release asset matches %s", key)
+}
+
+// assetBase 返回发布包文件名去掉归档扩展名后的缓存目录名。
+// asset 为发布包文件名。
+func assetBase(asset string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(asset, ".zip"), ".tar.gz")
+}
+
+// plutoprintCLIName 返回当前平台发布包内的 CLI 文件名。
+func plutoprintCLIName() string {
+	if runtime.GOOS == "windows" {
+		return "html2pdf.exe"
+	}
+	return "html2pdf"
+}
+
+// findPlutoprintCLI 在解压目录中查找 CLI 文件，找不到返回空串。
+// dir 为解压目录。
+func findPlutoprintCLI(dir string) string {
+	name := plutoprintCLIName()
+	found := ""
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != name {
+			return nil
+		}
+		found = path
+		return filepath.SkipAll
+	})
+	return found
+}
+
+// readCachedAsset 读取上次成功解析的发布包文件名。
+// path 为状态文件路径。
+func readCachedAsset(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	asset := strings.TrimSpace(string(data))
+	if asset == "" {
+		return "", errors.New("empty cached asset")
+	}
+	return asset, nil
+}
+
+// writeCachedAsset 记录本次成功解析的发布包文件名，供离线时回退。
+// t 为当前测试；path 为状态文件路径；asset 为发布包文件名。
+func writeCachedAsset(t *testing.T, path, asset string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(asset+"\n"), 0o644); err != nil {
+		t.Fatalf("write cached asset: %v", err)
+	}
 }
 
 // makeExecutable 在类 Unix 平台为二进制补执行位（从 Windows 复制或解压可能丢失），返回原路径。
@@ -93,56 +272,6 @@ func makeExecutable(t *testing.T, path string) string {
 		}
 	}
 	return path
-}
-
-// ensurePlutoprintRelease 返回下载并解压后的 CLI 绝对路径；已缓存时直接复用。
-// t 为当前测试；rel 为发布包描述。下载失败（如离线）时跳过测试；校验失败按测试失败处理。
-func ensurePlutoprintRelease(t *testing.T, rel plutoprintRelease) string {
-	t.Helper()
-	dirName := strings.TrimSuffix(strings.TrimSuffix(rel.asset, ".zip"), ".tar.gz")
-	cacheRoot, err := filepath.Abs(filepath.Join("..", "build", "plutoprint-test", "cache", dirName))
-	if err != nil {
-		t.Fatalf("resolve cache dir: %v", err)
-	}
-	cli := filepath.Join(cacheRoot, filepath.FromSlash(rel.cli))
-	if _, err := os.Stat(cli); err == nil {
-		return cli
-	}
-	if err := os.MkdirAll(filepath.Dir(cacheRoot), 0o755); err != nil {
-		t.Fatalf("create cache dir: %v", err)
-	}
-	archive := filepath.Join(filepath.Dir(cacheRoot), rel.asset)
-	if err := downloadPlutoprintRelease(plutoprintReleaseURL+rel.asset, archive); err != nil {
-		t.Skipf("download plutoprint release %s failed (offline?): %v", rel.asset, err)
-	}
-	defer os.Remove(archive)
-	if err := verifySHA256(archive, rel.sha256); err != nil {
-		t.Fatalf("verify plutoprint release %s: %v", rel.asset, err)
-	}
-	// 先解压到临时目录，成功后再替换缓存，避免中断留下半成品。
-	tmpRoot := cacheRoot + ".tmp"
-	if err := os.RemoveAll(tmpRoot); err != nil {
-		t.Fatalf("clean temp dir: %v", err)
-	}
-	if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
-		t.Fatalf("create temp dir: %v", err)
-	}
-	if strings.HasSuffix(rel.asset, ".zip") {
-		err = extractZip(archive, tmpRoot)
-	} else {
-		err = extractTarGz(archive, tmpRoot)
-	}
-	if err != nil {
-		os.RemoveAll(tmpRoot)
-		t.Fatalf("extract plutoprint release %s: %v", rel.asset, err)
-	}
-	if err := os.RemoveAll(cacheRoot); err != nil {
-		t.Fatalf("replace cache dir: %v", err)
-	}
-	if err := os.Rename(tmpRoot, cacheRoot); err != nil {
-		t.Fatalf("move extracted release into cache: %v", err)
-	}
-	return cli
 }
 
 // downloadPlutoprintRelease 把 url 下载到 dest 文件，限制总耗时与体积。
@@ -402,6 +531,34 @@ func runPlutoprintCLI(t *testing.T, bin, htmlContent string) []byte {
 		t.Fatalf("read plutoprint output pdf: %v", err)
 	}
 	return pdf
+}
+
+// TestPlutoprintAssetMatchers 验证各平台发布包文件名匹配规则，覆盖不同版本的命名差异。
+func TestPlutoprintAssetMatchers(t *testing.T) {
+	cases := []struct {
+		platform string
+		asset    string
+		want     bool
+	}{
+		{"windows/amd64", "plutobook-0.21.0-win-x64.zip", true},
+		{"windows/amd64", "plutobook-win64-0.19.0.zip", true},
+		{"windows/amd64", "plutobook-0.21.0-linux-x64.tar.gz", false},
+		{"windows/amd64", "plutobook-0.21.0-win-arm64.zip", false},
+		{"linux/amd64", "plutobook-0.21.0-linux-x64.tar.gz", true},
+		{"linux/amd64", "plutobook-0.21.0-linux-arm64.tar.gz", false},
+		{"linux/amd64", "plutobook-0.21.0-win-x64.zip", false},
+		{"darwin/arm64", "plutobook-0.21.0-macos-arm64.tar.gz", true},
+		{"darwin/arm64", "plutobook-0.21.0-linux-x64.tar.gz", false},
+	}
+	for _, c := range cases {
+		match, ok := plutoprintAssetMatchers[c.platform]
+		if !ok {
+			t.Fatalf("no matcher for %s", c.platform)
+		}
+		if got := match(c.asset); got != c.want {
+			t.Errorf("%s matcher(%q) = %v, want %v", c.platform, c.asset, got, c.want)
+		}
+	}
 }
 
 // TestPlutoprintRendersFixture 用 PlutoBook CLI 渲染 testdata/2.html 并校验 PDF 文本完整性。

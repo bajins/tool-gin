@@ -7,20 +7,23 @@
 
 ## 来源与版本
 
-- 引擎：PlutoBook 0.21.0
+- 引擎：PlutoBook（PlutoBook Releases 最新正式版本）
 - Go 绑定与 CLI：plutoprint-go 0.1.0
 
-运行时按 `GOOS/GOARCH` 从 GitHub Releases 下载对应发布包（SHA-256 取自 GitHub Release API 的 digest，下载后校验）：
+运行时通过 GitHub Releases API（`/repos/plutoprint/plutobook/releases`）**自动解析最新可用版本**：
+按新→旧遍历正式版本（跳过 draft / prerelease），取第一个包含当前平台发布包的版本——
+因为部分版本的发布包只包含 Windows 或 Linux（如 v0.19.0 只有 Windows），不能只看最新一个版本。
+选中后下载发布包，并用 API 返回的 digest 校验 SHA-256（无 digest 时跳过校验）。
 
-| 平台 | 发布包 | SHA-256 |
+| 平台 | 发布包文件名匹配规则 | 解压后 CLI |
 | --- | --- | --- |
-| `windows/amd64` | `plutobook-0.21.0-win-x64.zip` | `4f6499ac0f8d396895c6a0b97eaee0736fe05f74f0f20bd9080531af2b10a8cc` |
-| `linux/amd64` | `plutobook-0.21.0-linux-x64.tar.gz` | `c271692871dc5b697d3db73003e1062390c1b1f4b4703e86936d557affbcd23f` |
-| `darwin/arm64` | `plutobook-0.21.0-macos-arm64.tar.gz` | `9ebbd70584782ac63deb2a12051b73d689f36c8bdbf5daf075068ffd690f447a` |
+| `windows/amd64` | `.zip` 且含 `win`（不含 `arm`） | `*/bin/html2pdf.exe` |
+| `linux/amd64` | `.tar.gz` 且含 `linux` 与 `x64`/`amd64`/`x86_64` | `*/tools/html2pdf` |
+| `darwin/arm64` | `.tar.gz` 且含 `macos` 与 `arm64` | `*/tools/html2pdf` |
 
-- 解压目录内 CLI：Windows 为 `plutobook-win-x64/bin/html2pdf.exe`；Linux / macOS 为 `plutobook-<os>-<arch>/tools/html2pdf`（C++ CLI，与 Windows 版同源）。
-- 发布包解压到 `build/plutoprint-test/cache/`（已被根 `.gitignore` 的 `build/` 忽略），后续直接复用缓存。
-- `linux/arm64`：PlutoBook Releases v0.21.0 **没有官方发布包**（只有本地交付包里的 portable 二进制），该平台测试自动 `t.Skip`；如需在 arm64 上测试，可从交付包 `plutoprint-arm64-portable` 自行放置或自行交叉构建。
+- 解压后在目录树中按文件名查找 CLI（Windows 为 `html2pdf.exe`，Linux / macOS 为 `html2pdf`），不依赖各版本固定的目录结构。
+- 发布包解压到 `build/plutoprint-test/cache/<发布包名>/`（已被根 `.gitignore` 的 `build/` 忽略），后续直接复用缓存；解析结果记录在 `cache/<os>-<arch>.asset`，离线或 API 受限时回退到该缓存。
+- `linux/arm64`：PlutoBook Releases 没有官方发布包（只有本地交付包里的 portable 二进制），该平台测试自动 `t.Skip`；如需在 arm64 上测试，可从交付包 `plutoprint-arm64-portable` 自行放置或自行交叉构建。
 
 ## 目录结构
 
