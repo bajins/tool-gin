@@ -1,8 +1,12 @@
 // verify.go 实现 webhook 签名校验逻辑。
-// 本任务覆盖 GitHub、Gitea、Gogs 与 Forgejo 的 HMAC 签名：
+// 各平台验签方式：
 // GitHub 优先 X-Hub-Signature-256（sha256= 前缀），缺失时回退 X-Hub-Signature（sha1= 前缀）；
 // Gitea、Gogs 分别为 X-Gitea-Signature、X-Gogs-Signature（纯 hex HMAC-SHA256）；
-// Forgejo 优先 X-Forgejo-Signature，缺失时回退 X-Gitea-Signature（纯 hex HMAC-SHA256）。
+// Forgejo 优先 X-Forgejo-Signature，缺失时回退 X-Gitea-Signature（纯 hex HMAC-SHA256）；
+// GitLab 将 X-Gitlab-Token 与 secret 常量时间比较；
+// Gitee 支持密码模式（X-Gitee-Token 等于 secret）与签名模式（base64 HMAC-SHA256，
+// 毫秒时间戳须在容差内）；Bitbucket Cloud 与 Data Center 使用 X-Hub-Signature
+// （缺失时 X-Hub-Signature-256）的 sha256=<hex> HMAC-SHA256。
 // 签名头命中后失败即返回 false，不再回退到其他签名头，避免降级绕过。
 package webhook
 
@@ -11,17 +15,23 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"hash"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
+// giteeTimestampTolerance 是 Gitee 签名模式允许的时间戳与当前时间的最大偏差。
+const giteeTimestampTolerance = time.Hour
+
 // VerifySignature 校验 webhook 请求体的签名。
 // provider 是已识别的来源平台；header 是 webhook 请求头；body 是原始请求体字节；
-// config 是仓库配置，校验使用其中的 Secret；now 是当前时间，
-// 供带时间戳校验的平台（如 Gitee）使用，本任务覆盖的平台不读取。
+// config 是仓库配置，校验使用其中的 Secret；
+// now 是当前时间，Gitee 签名模式用它校验毫秒时间戳是否在容差内。
 // 签名头缺失、格式错误或不匹配时返回 false；暂未实现验签的平台一律返回 false。
 func VerifySignature(provider Provider, header http.Header, body []byte, config RepositoryConfig, now time.Time) bool {
 	switch provider {
@@ -51,6 +61,43 @@ func VerifySignature(provider Provider, header http.Header, body []byte, config 
 			return verifyPlainSignature(sig, sha256.New, body, config.Secret)
 		}
 		return false
+	case ProviderGitLab:
+		// GitLab 使用明文 Secret token，缺头或不等时拒绝。
+		token := headerFirstValue(header, "X-Gitlab-Token")
+		return token != "" && constantTimeEqual(token, config.Secret)
+	case ProviderGitee:
+		token := headerFirstValue(header, "X-Gitee-Token")
+		if token == "" {
+			return false
+		}
+		// 密码模式：WebHook 侧配置密码，token 与 secret 等值。
+		if constantTimeEqual(token, config.Secret) {
+			return true
+		}
+		// 签名模式：token 为 base64(HMAC-SHA256(timestamp+"\n"+secret))，
+		// 时间戳为毫秒且在容差内，防止旧请求被重放。
+		timestamp := headerFirstValue(header, "X-Gitee-Timestamp")
+		millis, err := strconv.ParseInt(timestamp, 10, 64)
+		if err != nil {
+			return false
+		}
+		if now.Sub(time.UnixMilli(millis)).Abs() > giteeTimestampTolerance {
+			return false
+		}
+		mac := hmac.New(sha256.New, []byte(config.Secret))
+		mac.Write([]byte(timestamp + "\n" + config.Secret))
+		expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+		// Gitee 可能对 token 做 URL 编码，原始与编码形式均接受。
+		return constantTimeEqual(token, expected) || constantTimeEqual(token, url.QueryEscape(expected))
+	case ProviderBitbucket, ProviderBitbucketServer:
+		// Bitbucket Cloud 与 Data Center 均以 X-Hub-Signature 的 sha256=<hex>
+		// 验签；该头缺失时回退 X-Hub-Signature-256，命中后失败不再回退。
+		sig := headerFirstValue(header, "X-Hub-Signature")
+		if sig == "" {
+			sig = headerFirstValue(header, "X-Hub-Signature-256")
+		}
+		hexSig, ok := cutSignature(sig, "sha256")
+		return ok && verifyPlainSignature(hexSig, sha256.New, body, config.Secret)
 	}
 	return false
 }

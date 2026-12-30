@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // PushEvent 是解析后的 push 事件，含来源平台与用于查找配置的仓库键。
@@ -87,8 +88,10 @@ func decodePayload(contentType string, body []byte) (map[string]any, error) {
 
 // isPushEvent 判断已识别平台的事件是否为 push。
 // provider 是识别出的平台；header 是 webhook 请求头；payload 是已解析的载荷。
-// 本任务覆盖 GitHub、Gitea、Gogs 与 Forgejo：前三者读取各自事件头是否等于 "push"；
-// Forgejo 优先读 X-Forgejo-Event，缺失时回退 X-Gitea-Event（Codeberg 仍发 Gitea 头）。
+// GitHub/Gitea/Gogs 读取各自事件头是否等于 "push"；Forgejo 优先读 X-Forgejo-Event，
+// 缺失时回退 X-Gitea-Event（Codeberg 仍发 Gitea 头）；GitLab 与 Gitee 的事件值为
+// "Push Hook"，Gitee 还需排除 X-Gitee-Ping: true 的连通性测试；Bitbucket Cloud 与
+// Bitbucket Data Center 分别以 X-Event-Key 的 repo:push、repo:refs_changed 表示 push。
 // 其他平台暂不视为 push。
 func isPushEvent(provider Provider, header http.Header, payload map[string]any) bool {
 	switch provider {
@@ -104,22 +107,66 @@ func isPushEvent(provider Provider, header http.Header, payload map[string]any) 
 			return event == "push"
 		}
 		return headerFirstValue(header, "X-Gitea-Event") == "push"
+	case ProviderGitLab:
+		return headerFirstValue(header, "X-Gitlab-Event") == "Push Hook"
+	case ProviderGitee:
+		// Gitee 的 ping 测试同样携带 Push Hook 事件头，需单独排除。
+		if strings.EqualFold(headerFirstValue(header, "X-Gitee-Ping"), "true") {
+			return false
+		}
+		return headerFirstValue(header, "X-Gitee-Event") == "Push Hook"
+	case ProviderBitbucket:
+		return headerFirstValue(header, "X-Event-Key") == "repo:push"
+	case ProviderBitbucketServer:
+		return headerFirstValue(header, "X-Event-Key") == "repo:refs_changed"
 	}
 	return false
 }
 
 // repositoryName 从载荷中提取仓库键。
 // provider 是识别出的平台；payload 是已解析的载荷。
-// 本任务覆盖 GitHub、Gitea、Gogs 与 Forgejo，四者均取 repository.full_name；
-// 仓库键缺失或平台暂未支持时返回错误。
+// GitHub、Gitea、Gogs、Forgejo 与 Bitbucket Cloud 取 repository.full_name；
+// Bitbucket Data Center 取驼峰字段 repository.fullName；GitLab 取 project.path_with_namespace；
+// Gitee 优先 repository.full_name，缺失时拼接 namespace（字符串或 namespace.path）
+// 与 path（缺失时用 name）。仓库键缺失或平台暂未支持时返回错误。
 func repositoryName(provider Provider, payload map[string]any) (string, error) {
 	switch provider {
-	case ProviderGitHub, ProviderGitea, ProviderGogs, ProviderForgejo:
+	case ProviderGitHub, ProviderGitea, ProviderGogs, ProviderForgejo, ProviderBitbucket:
 		name := nestedString(payload, "repository", "full_name")
 		if name == "" {
 			return "", fmt.Errorf("payload: repository full_name is required")
 		}
 		return name, nil
+	case ProviderBitbucketServer:
+		name := nestedString(payload, "repository", "fullName")
+		if name == "" {
+			return "", fmt.Errorf("payload: repository fullName is required")
+		}
+		return name, nil
+	case ProviderGitLab:
+		// GitLab 的仓库全名位于 project 而非 repository。
+		name := nestedString(payload, "project", "path_with_namespace")
+		if name == "" {
+			return "", fmt.Errorf("payload: project path_with_namespace is required")
+		}
+		return name, nil
+	case ProviderGitee:
+		if name := nestedString(payload, "repository", "full_name"); name != "" {
+			return name, nil
+		}
+		// Gitee 部分事件缺少 full_name，回退拼接 namespace 与 path/name。
+		namespace := nestedString(payload, "repository", "namespace")
+		if namespace == "" {
+			namespace = nestedString(payload, "repository", "namespace", "path")
+		}
+		repoPath := nestedString(payload, "repository", "path")
+		if repoPath == "" {
+			repoPath = nestedString(payload, "repository", "name")
+		}
+		if namespace == "" || repoPath == "" {
+			return "", fmt.Errorf("payload: repository full_name or namespace and path are required")
+		}
+		return namespace + "/" + repoPath, nil
 	}
 	return "", fmt.Errorf("payload: provider %q is not supported yet", provider)
 }

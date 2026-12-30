@@ -1401,6 +1401,68 @@ func TestWebhookAcceptsForgejo(t *testing.T) {
 	}
 }
 
+func TestWebhookAcceptsExtendedProviders(t *testing.T) {
+	tests := []struct {
+		name      string
+		repo      string
+		config    string
+		body      string
+		headers   map[string]string
+		signature bool
+	}{
+		{
+			name:    "gitlab",
+			repo:    "group/sub/repo",
+			config:  `{"repositories":{"group/sub/repo":{"provider":"gitlab","secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`,
+			body:    `{"project":{"path_with_namespace":"group/sub/repo"}}`,
+			headers: map[string]string{"X-Gitlab-Event": "Push Hook", "X-Gitlab-Token": "s3cret"},
+		},
+		{
+			name:    "gitee",
+			repo:    "owner/repo",
+			config:  `{"repositories":{"owner/repo":{"secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`,
+			body:    `{"repository":{"full_name":"owner/repo"}}`,
+			headers: map[string]string{"X-Gitee-Event": "Push Hook", "X-Gitee-Token": "s3cret"},
+		},
+		{
+			name:      "bitbucket cloud",
+			repo:      "workspace/repo",
+			config:    `{"repositories":{"workspace/repo":{"secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`,
+			body:      `{"repository":{"full_name":"workspace/repo"}}`,
+			headers:   map[string]string{"X-Event-Key": "repo:push"},
+			signature: true,
+		},
+		{
+			name:      "bitbucket server",
+			repo:      "PROJ/repo",
+			config:    `{"repositories":{"PROJ/repo":{"secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`,
+			body:      `{"repository":{"fullName":"PROJ/repo"}}`,
+			headers:   map[string]string{"X-Event-Key": "repo:refs_changed"},
+			signature: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			fake := setupWebhookTestWithConfig(t, tt.config)
+			headers := map[string]string{"Content-Type": "application/json"}
+			for k, v := range tt.headers {
+				headers[k] = v
+			}
+			if tt.signature {
+				headers["X-Hub-Signature"] = "sha256=" + webhookSHA256Hex("s3cret", tt.body)
+			}
+			w := postWebhook(newRouter(), tt.body, headers)
+			if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+				t.Fatalf("status = %d, tasks = %d, body = %s", w.Code, len(fake.tasks), w.Body.String())
+			}
+			if fake.tasks[0].Repo != tt.repo {
+				t.Fatalf("task repo = %q, want %q", fake.tasks[0].Repo, tt.repo)
+			}
+		})
+	}
+}
+
 func TestWebhookRejectsInvalidRequests(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := `{"repository":{"full_name":"owner/repo"}}`
