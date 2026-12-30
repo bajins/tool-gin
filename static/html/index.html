@@ -134,6 +134,7 @@ HKEY_CURRENT_USER\Software\NetSarang\Xlpd\6\LiveUpdate [19]
                     <option value="netsarang" selected>NetSarang</option>
                     <option value="mobatek">Mobatek</option>
                     <option value="torchsoft">torchsoft</option>
+                    <option value="charles">Charles</option>
                 </select>
                 <label for="app"><b data-i18n="index.product">产品:</b></label>
                 <select class="pure-input-1" id="app">
@@ -144,10 +145,33 @@ HKEY_CURRENT_USER\Software\NetSarang\Xlpd\6\LiveUpdate [19]
                     <option value="xftp">Xftp</option>
                     <option value="xshellplus" selected>Xshell Plus</option>
                 </select>
-                <label for="version"><b id="version-label" data-i18n="index.version">版本:</b></label>
-                <select class="pure-input-1" id="version">
-                    <option value="latest" selected>latest</option>
-                </select>
+                <div id="version-group">
+                    <label for="version"><b id="version-label" data-i18n="index.version">版本:</b></label>
+                    <select class="pure-input-1" id="version">
+                        <option value="latest" selected>latest</option>
+                    </select>
+                </div>
+                <div id="moba-version-group" hidden>
+                    <label for="moba-version"><b data-i18n="index.version">版本:</b></label>
+                    <input class="pure-input-1" type="text" id="moba-version" value="21.0" placeholder="21.0">
+                </div>
+                <div id="license-type-group" hidden>
+                    <label for="license-type"><b data-i18n="index.licenseType">授权类型:</b></label>
+                    <select class="pure-input-1" id="license-type">
+                        <option value="1" selected data-i18n="index.licenseProfessional">专业版</option>
+                        <option value="3" data-i18n="index.licenseEducational">教育版</option>
+                        <option value="4" data-i18n="index.licensePersonal">个人版</option>
+                    </select>
+                </div>
+                <div id="username-group" hidden>
+                    <label for="username"><b data-i18n="index.username">用户名:</b></label>
+                    <input class="pure-input-1" type="text" id="username" value="defaultUser" placeholder="defaultUser"
+                           autocomplete="off">
+                </div>
+                <div id="user-num-group" hidden>
+                    <label for="user-num"><b data-i18n="index.userNum">用户数:</b></label>
+                    <input class="pure-input-1" type="number" id="user-num" min="1" step="1" value="1">
+                </div>
                 <a class="pure-button pure-button-primary pure-input-1 pure-input-rounded submit-button"
                    onclick="getKey()" data-i18n="index.getKey">
                     点击获取秘钥

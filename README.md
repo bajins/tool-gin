@@ -6,7 +6,8 @@
 
 - **激活码与授权**
   - NetSarang（Xshell、Xftp、Xmanager 等）激活码
-  - MobaXterm 授权文件（返回 `Custom.mxtpro`）
+  - MobaXterm 授权文件（支持授权类型、用户名、用户数与版本号，返回 `Custom.mxtpro`）
+  - Charles 注册码生成
   - Registry Workshop 许可证
 - **下载地址**
   - NetSarang 产品下载链接：通过临时邮箱提交试用申请并解析邮件，结果按天缓存并每日自动刷新
@@ -64,7 +65,7 @@ bash go_pack_embed.sh
 ```
 .
 ├── main.go / app.go / controller.go / result.go / i18n.go  启动、路由、处理器、统一响应与国际化
-├── keygen/       激活码与授权算法（NetSarang、MobaXterm、Registry Workshop）
+├── keygen/       激活码与授权算法（NetSarang、MobaXterm、Charles、Registry Workshop）
 ├── nginxfmt/     NGINX 配置格式化
 ├── reptile/      NetSarang 下载服务与 ChromeDP 辅助
 ├── tempmail/     temp-mail.io 临时邮箱客户端

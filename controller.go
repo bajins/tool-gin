@@ -83,6 +83,11 @@ func GetKey(c *gin.Context) {
 		respondError(c, http.StatusBadRequest, localize(c, "请选择公司", "Please select a company"))
 		return
 	}
+	// Charles 只需公司名与用户名，不依赖产品和版本，先行分派
+	if company == "charles" {
+		getCharlesKey(c)
+		return
+	}
 	if utils.IsStringEmpty(app) {
 		respondError(c, http.StatusBadRequest, localize(c, "请选择产品", "Please select a product"))
 		return
@@ -110,20 +115,7 @@ func GetKey(c *gin.Context) {
 		}
 		respondOK(c, localize(c, "获取key成功", "Key generated successfully"), gin.H{"key": key})
 	case "mobatek":
-		major, minor, err := parseMobaVersion(version)
-		if err != nil {
-			respondError(c, http.StatusBadRequest, localize(c, "版本不正确", "Invalid version"))
-			return
-		}
-		data, err := keygen.MobaXtermLicense(major, minor)
-		if err != nil {
-			log.Println("生成 MobaXterm 授权文件失败:", err)
-			respondError(c, http.StatusInternalServerError, localize(c, "系统错误！", "Internal server error"))
-			return
-		}
-		// 直接在内存中返回 zip 字节，不落盘
-		c.Header("Content-Disposition", `attachment; filename="Custom.mxtpro"`)
-		c.Data(http.StatusOK, "application/octet-stream", data)
+		getMobatekKey(c, version)
 	case "torchsoft":
 		count, err := strconv.Atoi(version)
 		if err != nil {
@@ -144,6 +136,85 @@ func GetKey(c *gin.Context) {
 	default:
 		respondError(c, http.StatusBadRequest, localize(c, "请选择公司", "Please select a company"))
 	}
+}
+
+// getMobatekKey 处理 MobaXterm 授权文件生成请求。
+// c 为当前请求上下文，读取表单中的可选参数 licenseType、username、userNum；
+// version 为已校验非空的版本字符串，支持 "21.0" 与无次版本号的 "21"。
+// 参数非法返回 400，生成失败返回 500，成功以附件形式返回 Custom.mxtpro zip 字节。
+func getMobatekKey(c *gin.Context, version string) {
+	major, minor, err := parseMobaVersion(version)
+	if err != nil {
+		respondError(c, http.StatusBadRequest, localize(c, "版本不正确", "Invalid version"))
+		return
+	}
+	// 缺省参数沿用旧默认，保持对仅传公司/产品/版本的调用方兼容
+	opts := keygen.MobaLicenseOptions{
+		Type:     keygen.MobaLicenseProfessional,
+		UserName: "woytu",
+		Count:    1,
+		Major:    major,
+		Minor:    minor,
+	}
+	// 用 GetPostForm 区分字段缺省与显式空值，显式空用户名交由 keygen 校验报错
+	if licenseType, ok := c.GetPostForm("licenseType"); ok {
+		v, err := strconv.Atoi(licenseType)
+		if err != nil {
+			respondError(c, http.StatusBadRequest, localize(c, "授权类型不正确", "Invalid license type"))
+			return
+		}
+		opts.Type = keygen.MobaLicenseType(v)
+	}
+	if username, ok := c.GetPostForm("username"); ok {
+		opts.UserName = username
+	}
+	if userNum, ok := c.GetPostForm("userNum"); ok {
+		v, err := strconv.Atoi(userNum)
+		if err != nil {
+			respondError(c, http.StatusBadRequest, localize(c, "用户数不正确", "Invalid user count"))
+			return
+		}
+		opts.Count = v
+	}
+
+	data, err := keygen.MobaXtermLicenseWithOptions(opts)
+	if err != nil {
+		switch {
+		case errors.Is(err, keygen.ErrInvalidMobaLicenseType):
+			respondError(c, http.StatusBadRequest, localize(c, "授权类型不正确", "Invalid license type"))
+		case errors.Is(err, keygen.ErrInvalidMobaUserName):
+			respondError(c, http.StatusBadRequest, localize(c, "用户名只能使用字母", "Username can only contain letters"))
+		case errors.Is(err, keygen.ErrInvalidMobaUserCount):
+			respondError(c, http.StatusBadRequest, localize(c, "用户数不正确", "Invalid user count"))
+		case errors.Is(err, keygen.ErrInvalidMobaVersion):
+			respondError(c, http.StatusBadRequest, localize(c, "版本不正确", "Invalid version"))
+		default:
+			log.Println("生成 MobaXterm 授权文件失败:", err)
+			respondError(c, http.StatusInternalServerError, localize(c, "系统错误！", "Internal server error"))
+		}
+		return
+	}
+	// 直接在内存中返回 zip 字节，不落盘
+	c.Header("Content-Disposition", `attachment; filename="Custom.mxtpro"`)
+	c.Data(http.StatusOK, "application/octet-stream", data)
+}
+
+// getCharlesKey 处理 Charles 注册码生成请求。
+// c 为当前请求上下文，读取表单字段 username；用户名为空返回 400，
+// 生成失败返回 500，成功以 JSON 返回 18 位小写十六进制的 key。
+func getCharlesKey(c *gin.Context) {
+	username := c.PostForm("username")
+	if utils.IsStringEmpty(username) {
+		respondError(c, http.StatusBadRequest, localize(c, "请填写用户名", "Please enter a username"))
+		return
+	}
+	key, err := keygen.CharlesKey(username)
+	if err != nil {
+		log.Println("生成 Charles 激活码失败:", err)
+		respondError(c, http.StatusInternalServerError, localize(c, "生成激活码失败", "Failed to generate key"))
+		return
+	}
+	respondOK(c, localize(c, "获取key成功", "Key generated successfully"), gin.H{"key": key})
 }
 
 // netsarangGetInfo 查询 NetSarang 产品下载地址，测试中可替换为离线桩函数。

@@ -1083,3 +1083,182 @@ func TestPagesIncludeI18n(t *testing.T) {
 		t.Fatalf("html2pdf page is missing lang hidden input")
 	}
 }
+
+// TestIndexPageMobaCharlesFields 断言首页包含 Charles 选项与 MobaXterm 扩展字段，且前端脚本包含转义与授权类型参数。
+func TestIndexPageMobaCharlesFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	assertHTMLPage(t, w)
+	body := w.Body.String()
+	for _, needle := range []string{
+		`<option value="charles">Charles</option>`,
+		`id="moba-version"`,
+		`id="license-type"`,
+		`id="username"`,
+		`id="user-num"`,
+		`data-i18n="index.licenseType"`,
+		`data-i18n="index.username"`,
+		`data-i18n="index.userNum"`,
+	} {
+		if !strings.Contains(body, needle) {
+			t.Fatalf("index page is missing %q", needle)
+		}
+	}
+
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/static/js/index.js", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	script := w.Body.String()
+	for _, needle := range []string{"escapeHtml(data.username)", "licenseType"} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("index.js is missing %q", needle)
+		}
+	}
+}
+
+// mobaProKeyFromZip 从 /getKey 返回的 MobaXterm 授权 zip 中读取 Pro.key 条目内容。
+// t 为当前测试；data 为完整 zip 字节，zip 非法或缺少条目时使测试失败。
+func mobaProKeyFromZip(t *testing.T, data []byte) string {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("invalid zip: %v", err)
+	}
+	for _, f := range zr.File {
+		if f.Name != "Pro.key" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open Pro.key: %v", err)
+		}
+		defer rc.Close()
+		b, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read Pro.key: %v", err)
+		}
+		return string(b)
+	}
+	t.Fatal("Pro.key entry not found")
+	return ""
+}
+
+func TestGetKeyMobatekCustomOptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	form := url.Values{
+		"company":     {"mobatek"},
+		"app":         {"MobaXterm"},
+		"version":     {"21.0"},
+		"licenseType": {"3"},
+		"username":    {"Test"},
+		"userNum":     {"5"},
+	}
+	w := postForm(t, r, "/getKey", form)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	const want = "0sGHtsDP0oXe4tWfrpXe7hnf4tGerh3a4tG"
+	if got := mobaProKeyFromZip(t, w.Body.Bytes()); got != want {
+		t.Fatalf("Pro.key = %q, want %q", got, want)
+	}
+}
+
+func TestGetKeyMobatekVersionWithoutMinor(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := postForm(t, r, "/getKey", url.Values{
+		"company": {"mobatek"},
+		"app":     {"MobaXterm"},
+		"version": {"21"},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	const want = "2s2PnEDP9Qje5h3a5tme5tHe+h3a4tGerh3a"
+	if got := mobaProKeyFromZip(t, w.Body.Bytes()); got != want {
+		t.Fatalf("Pro.key = %q, want %q", got, want)
+	}
+}
+
+func TestGetKeyMobatekInvalidOptions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	tests := []struct {
+		name  string
+		field string
+		value string
+	}{
+		{"should reject license type 2", "licenseType", "2"},
+		{"should reject non-numeric license type", "licenseType", "abc"},
+		{"should reject explicit empty username", "username", ""},
+		{"should reject username with digit", "username", "Test1"},
+		{"should reject non-ascii username", "username", "用户"},
+		{"should reject zero user count", "userNum", "0"},
+		{"should reject negative user count", "userNum", "-1"},
+		{"should reject non-numeric user count", "userNum", "abc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			form := url.Values{
+				"company": {"mobatek"},
+				"app":     {"MobaXterm"},
+				"version": {"21.0"},
+				tt.field:  {tt.value},
+			}
+			w := postForm(t, r, "/getKey", form)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestGetKeyCharles(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	w := postForm(t, r, "/getKey", url.Values{
+		"company":  {"charles"},
+		"username": {"test"},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			Key string `json:"key"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{18}$`).MatchString(resp.Data.Key) {
+		t.Fatalf("key = %q", resp.Data.Key)
+	}
+}
+
+func TestGetKeyCharlesMissingUsername(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newRouter()
+	tests := []struct {
+		name string
+		form url.Values
+	}{
+		{"should reject missing username", url.Values{"company": {"charles"}}},
+		{"should reject empty username", url.Values{"company": {"charles"}, "username": {""}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := postForm(t, r, "/getKey", tt.form)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
+			}
+		})
+	}
+}

@@ -148,8 +148,8 @@ const ajax = (settings = {}) => {
                 let filename;
                 // 如果从Content-Disposition中取到的文件名不为空
                 if (contentDisposition) {
-                    // 取出文件名，这里正则注意顺序 (.*)在|前如果有;号那么永远都会是真 把分号以及后面的字符取到
-                    filename = new RegExp("(?<=filename=)((.*)(?=;|%3B)|(.*))").exec(contentDisposition)[1];
+                    // 取出文件名：兼容带引号与不带引号的 filename 参数，并忽略分号后的其他属性
+                    filename = new RegExp('filename="?([^";]+)"?').exec(contentDisposition)[1];
                     //filename = contentDisposition.split(/filename=/i)[1].split(";")[0];
                 } else {
                     const urls = xhr.responseURL.split("/");
