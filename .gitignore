@@ -97,7 +97,3 @@ build/
 /config/nodebuf_session
 # OCR 运行时自动下载的模型与动态库
 /config/ocr/
-# PlutoPrint 测试集二进制随仓库提交（来源见 html2pdf/testdata/plutoprint/README.md）
-# 取消通用 *.exe / *.dll 规则对测试二进制的忽略
-!html2pdf/testdata/plutoprint/windows-amd64/*.exe
-!html2pdf/testdata/plutoprint/windows-amd64/*.dll
