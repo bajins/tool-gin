@@ -19,12 +19,16 @@ func TestParsePushCoreProviders(t *testing.T) {
 		{"github", http.Header{"X-GitHub-Event": {"push"}}, "application/json", `{"repository":{"full_name":"owner/repo"}}`, PushEvent{ProviderGitHub, "owner/repo"}, nil},
 		{"gitea", http.Header{"X-Gitea-Event": {"push"}}, "application/json", `{"repository":{"full_name":"owner/repo"}}`, PushEvent{ProviderGitea, "owner/repo"}, nil},
 		{"gogs form", http.Header{"X-Gogs-Event": {"push"}}, "application/x-www-form-urlencoded", url.Values{"payload": {`{"repository":{"full_name":"owner/repo"}}`}}.Encode(), PushEvent{ProviderGogs, "owner/repo"}, nil},
+		{"gogs empty content type form", http.Header{"X-Gogs-Event": {"push"}}, "", url.Values{"payload": {`{"repository":{"full_name":"owner/repo"}}`}}.Encode(), PushEvent{ProviderGogs, "owner/repo"}, nil},
 		{"forgejo", http.Header{"X-Forgejo-Event": {"push"}}, "application/json", `{"repository":{"full_name":"owner/repo"}}`, PushEvent{ProviderForgejo, "owner/repo"}, nil},
 		{"forgejo gitea fallback header", http.Header{"X-Gitea-Event": {"push"}}, "application/json", `{"repository":{"full_name":"owner/repo"}}`, PushEvent{ProviderGitea, "owner/repo"}, nil},
 		{"github ping", http.Header{"X-GitHub-Event": {"ping"}}, "application/json", `{}`, PushEvent{}, ErrNotPush},
 		{"unknown provider", http.Header{}, "application/json", `{}`, PushEvent{}, ErrUnknownProvider},
 		{"unsupported content type", http.Header{"X-Gitea-Event": {"push"}}, "text/plain", `{}`, PushEvent{}, nil},
+		{"invalid json", http.Header{"X-Gitea-Event": {"push"}}, "application/json", `{`, PushEvent{}, nil},
+		{"form missing payload", http.Header{"X-Gitea-Event": {"push"}}, "application/x-www-form-urlencoded", "foo=bar", PushEvent{}, nil},
 		{"missing full_name", http.Header{"X-Gitea-Event": {"push"}}, "application/json", `{"repository":{}}`, PushEvent{}, nil},
+		{"full_name wrong type", http.Header{"X-Gitea-Event": {"push"}}, "application/json", `{"repository":{"full_name":1}}`, PushEvent{}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

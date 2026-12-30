@@ -38,7 +38,7 @@ func TestVerifySignatureCoreProviders(t *testing.T) {
 		{"github sha256 precedence", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha256=bad"}, "X-Hub-Signature": {"sha1=" + sha1Hex}}, false},
 		{"github wrong secret", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha256=" + macHex(sha256.New, "other", string(body))}}, false},
 		{"github sha256 header with sha1 prefix", ProviderGitHub, http.Header{"X-Hub-Signature-256": {"sha1=" + sha256Hex}}, false},
-		{"github sha1 header without value", ProviderGitHub, http.Header{"X-Hub-Signature": {sha1Hex}}, false},
+		{"github signature without equals", ProviderGitHub, http.Header{"X-Hub-Signature": {sha1Hex}}, false},
 		{"gitea", ProviderGitea, http.Header{"X-Gitea-Signature": {sha256Hex}}, true},
 		{"gitea wrong secret", ProviderGitea, http.Header{"X-Gitea-Signature": {macHex(sha256.New, "other", string(body))}}, false},
 		{"gogs", ProviderGogs, http.Header{"X-Gogs-Signature": {sha256Hex}}, true},
@@ -73,6 +73,7 @@ func TestVerifySignatureAzureDevOpsCoding(t *testing.T) {
 	}{
 		{"azure devops password only", ProviderAzureDevOps, http.Header{"Authorization": {basic("anyone", secret)}}, RepositoryConfig{Secret: secret}, true},
 		{"azure devops lowercase scheme", ProviderAzureDevOps, http.Header{"Authorization": {"basic " + base64.StdEncoding.EncodeToString([]byte("anyone:"+secret))}}, RepositoryConfig{Secret: secret}, true},
+		{"azure devops extra spaces", ProviderAzureDevOps, http.Header{"Authorization": {"Basic   " + base64.StdEncoding.EncodeToString([]byte("anyone:"+secret))}}, RepositoryConfig{Secret: secret}, true},
 		{"azure devops credentials without colon", ProviderAzureDevOps, http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("nocolon"))}}, RepositoryConfig{Secret: secret}, false},
 		{"azure devops password contains colon", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", "s3:cret")}}, RepositoryConfig{Secret: "s3:cret", Username: "deploy"}, true},
 		{"azure devops username match", ProviderAzureDevOps, http.Header{"Authorization": {basic("deploy", secret)}}, RepositoryConfig{Secret: secret, Username: "deploy"}, true},

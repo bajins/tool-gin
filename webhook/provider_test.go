@@ -40,8 +40,10 @@ func TestDetectProvider(t *testing.T) {
 		{"bitbucket cloud", http.Header{"X-Event-Key": {"repo:push"}}, nil, ProviderBitbucket, nil},
 		{"bitbucket server", http.Header{"X-Event-Key": {"repo:refs_changed"}}, nil, ProviderBitbucketServer, nil},
 		{"bitbucket other event", http.Header{"X-Event-Key": {"pullrequest:created"}}, nil, "", ErrNotPush},
+		{"empty event key falls through", http.Header{"X-Event-Key": {""}}, map[string]any{"eventType": "git.push"}, ProviderAzureDevOps, nil},
 		{"azure devops", http.Header{}, map[string]any{"eventType": "git.push"}, ProviderAzureDevOps, nil},
 		{"unknown", http.Header{}, map[string]any{}, "", ErrUnknownProvider},
+		{"nil payload", http.Header{}, nil, "", ErrUnknownProvider},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

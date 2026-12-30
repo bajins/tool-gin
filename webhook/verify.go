@@ -119,6 +119,11 @@ func verifyAzureDevOpsAuth(header http.Header, config RepositoryConfig) bool {
 	if !found || !strings.EqualFold(scheme, "Basic") {
 		return false
 	}
+	// RFC 7235 允许 scheme 与凭据之间出现多个空格，去除多余空白后再解码。
+	encoded = strings.TrimSpace(encoded)
+	if encoded == "" {
+		return false
+	}
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return false
