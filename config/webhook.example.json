@@ -1,0 +1,11 @@
+{
+  "repositories": {
+    "owner/repo": {
+      "secret": "webhook 中设置的 secret",
+      "logfile": "repo.log",
+      "commands": [
+        "scripts/deploy.sh"
+      ]
+    }
+  }
+}

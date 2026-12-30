@@ -19,6 +19,7 @@ import (
 	"tool-gin/ocr"
 	"tool-gin/reptile"
 	"tool-gin/utils"
+	"tool-gin/webhook"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -577,4 +578,62 @@ func respondOCRError(c *gin.Context, err error) {
 		log.Println("OCR 识别失败:", err)
 		respondError(c, http.StatusInternalServerError, localize(c, "OCR 识别失败", "OCR recognition failed"))
 	}
+}
+
+// webhookMaxBody 限制 webhook 请求体大小，超出时返回 413。
+var webhookMaxBody int64 = 10 << 20
+
+// webhookEnqueuer 抽象部署任务入队行为，测试中可替换为假实现。
+type webhookEnqueuer interface {
+	Enqueue(task webhook.Task)
+}
+
+// webhookTasks 是部署任务队列，任务日志写入程序目录下的 logs 目录。
+var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil)
+
+// Webhook 处理 Gitea/Gogs/GitHub 的 push webhook 并投递部署任务。
+// c 为当前请求上下文，按以下顺序校验并响应：
+// 事件类型不是 push 返回 400；请求体读取失败返回 400，超过 webhookMaxBody 返回 413；
+// 载荷解析失败返回 400；配置文件加载失败记录日志并返回 500；
+// 推送仓库未配置返回 404；签名校验失败返回 401；
+// 全部通过后将任务入队并返回成功。
+func Webhook(c *gin.Context) {
+	if !webhook.VerifyEvent(c.Request.Header, "push") {
+		respondError(c, http.StatusBadRequest, localize(c, "不支持的事件类型", "Unsupported event type"))
+		return
+	}
+	// 限制请求体上限，防止超大载荷耗尽内存
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, webhookMaxBody)
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			respondError(c, http.StatusRequestEntityTooLarge, localize(c, "请求体过大", "Request body is too large"))
+			return
+		}
+		respondError(c, http.StatusBadRequest, localize(c, "读取请求体失败", "Failed to read request body"))
+		return
+	}
+	repo, err := webhook.ParsePushPayload(c.Request.Header.Get("Content-Type"), body)
+	if err != nil {
+		respondError(c, http.StatusBadRequest, localize(c, "载荷解析失败", "Failed to parse payload"))
+		return
+	}
+	cfg, err := webhook.LoadConfig(*webhookConfigPath)
+	if err != nil {
+		log.Println("加载 webhook 配置失败:", err)
+		respondError(c, http.StatusInternalServerError, localize(c, "加载 webhook 配置失败", "Failed to load webhook configuration"))
+		return
+	}
+	repoConf, ok := cfg.Repositories[repo]
+	if !ok {
+		respondError(c, http.StatusNotFound, localize(c, "仓库未配置", "Repository is not configured"))
+		return
+	}
+	if !webhook.VerifySignature(c.Request.Header, body, repoConf.Secret) {
+		respondError(c, http.StatusUnauthorized, localize(c, "签名校验失败", "Signature verification failed"))
+		return
+	}
+	webhookTasks.Enqueue(webhook.Task{Repo: repo, Logfile: repoConf.Logfile, Commands: repoConf.Commands})
+	respondOK(c, localize(c, "已接收部署任务", "Deployment task queued"), nil)
 }

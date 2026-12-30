@@ -68,6 +68,10 @@ func FilterNoCache(c *gin.Context) {
 	c.Next()
 }
 
+// webhookConfigPath 是 webhook 配置文件路径，注册在全局 flag 集，
+// 随 Port() 中的 flag.Parse() 一并解析。
+var webhookConfigPath = flag.String("webhook-config", "config/webhook.json", "webhook 配置文件路径")
+
 // Port 获取传入参数的端口，如果没传默认值为8000
 func Port() (port string) {
 	flag.StringVar(&port, "p", "8000", "默认端口:8000")
@@ -108,6 +112,7 @@ func newRouter() *gin.Engine {
 	router.Any("/navicat", GetNavicatDownloadUrl)
 	router.GET("/svp", GetSvp)
 	router.GET("/svp/:id", GetSvp)
+	router.POST("/webhook", Webhook)
 	router.StaticFS("/static", EmbedFolder(local, "static"))
 	return router
 }

@@ -97,3 +97,7 @@ build/
 /config/nodebuf_session
 # OCR 运行时自动下载的模型与动态库
 /config/ocr/
+
+# webhook 配置文件（含 secret）与运行日志
+/config/webhook.json
+/logs/

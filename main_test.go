@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +25,7 @@ import (
 	"tool-gin/html2pdf"
 	"tool-gin/ocr"
 	"tool-gin/reptile"
+	"tool-gin/webhook"
 
 	"github.com/gin-gonic/gin"
 )
@@ -1274,5 +1278,181 @@ func TestGetKeyCharlesMissingUsername(t *testing.T) {
 				t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+type fakeWebhookEnqueuer struct {
+	tasks []webhook.Task
+}
+
+func (f *fakeWebhookEnqueuer) Enqueue(task webhook.Task) {
+	f.tasks = append(f.tasks, task)
+}
+
+func setupWebhookTest(t *testing.T) *fakeWebhookEnqueuer {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "webhook.json")
+	content := `{"repositories":{"owner/repo":{"secret":"s3cret","logfile":"repo.log","commands":["deploy.sh"]}}}`
+	if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := *webhookConfigPath
+	*webhookConfigPath = cfgPath
+	oldTasks := webhookTasks
+	fake := &fakeWebhookEnqueuer{}
+	webhookTasks = fake
+	t.Cleanup(func() {
+		*webhookConfigPath = oldPath
+		webhookTasks = oldTasks
+	})
+	return fake
+}
+
+func webhookSHA256Hex(secret, body string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(body))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func postWebhook(r *gin.Engine, body string, headers map[string]string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestWebhookQueuesTaskOnValidPush(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	r := newRouter()
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(r, body, map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(fake.tasks) != 1 {
+		t.Fatalf("tasks = %#v", fake.tasks)
+	}
+	task := fake.tasks[0]
+	if task.Repo != "owner/repo" || task.Logfile != "repo.log" || len(task.Commands) != 1 || task.Commands[0] != "deploy.sh" {
+		t.Fatalf("unexpected task: %#v", task)
+	}
+}
+
+func TestWebhookAcceptsGitHubSHA256(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":        "application/json; charset=utf-8",
+		"X-GitHub-Event":      "push",
+		"X-Hub-Signature-256": "sha256=" + webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+		t.Fatalf("status = %d, tasks = %d", w.Code, len(fake.tasks))
+	}
+}
+
+func TestWebhookAcceptsFormPayload(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	body := url.Values{"payload": {`{"repository":{"full_name":"owner/repo"}}`}}.Encode()
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":     "application/x-www-form-urlencoded",
+		"X-Gogs-Event":     "push",
+		"X-Gogs-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebhookRejectsInvalidRequests(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	cases := []struct {
+		name       string
+		body       string
+		headers    map[string]string
+		wantStatus int
+	}{
+		{
+			name:       "unsupported event",
+			body:       body,
+			headers:    map[string]string{"Content-Type": "application/json", "X-Gitea-Event": "issues", "X-Gitea-Signature": webhookSHA256Hex("s3cret", body)},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "invalid json",
+			body:       `{`,
+			headers:    map[string]string{"Content-Type": "application/json", "X-Gitea-Event": "push", "X-Gitea-Signature": webhookSHA256Hex("s3cret", `{`)},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "unsupported content type",
+			body:       body,
+			headers:    map[string]string{"Content-Type": "text/plain", "X-Gitea-Event": "push", "X-Gitea-Signature": webhookSHA256Hex("s3cret", body)},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "unknown repository",
+			body:       `{"repository":{"full_name":"other/repo"}}`,
+			headers:    map[string]string{"Content-Type": "application/json", "X-Gitea-Event": "push"},
+			wantStatus: http.StatusNotFound,
+		},
+		{
+			name:       "bad signature",
+			body:       body,
+			headers:    map[string]string{"Content-Type": "application/json", "X-Gitea-Event": "push", "X-Gitea-Signature": "bad"},
+			wantStatus: http.StatusUnauthorized,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := setupWebhookTest(t)
+			w := postWebhook(newRouter(), tc.body, tc.headers)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+			if len(fake.tasks) != 0 {
+				t.Fatalf("task should not be queued: %#v", fake.tasks)
+			}
+		})
+	}
+}
+
+func TestWebhookReturnsInternalErrorWhenConfigMissing(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupWebhookTest(t)
+	*webhookConfigPath = filepath.Join(t.TempDir(), "missing.json")
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":  "application/json",
+		"X-Gitea-Event": "push",
+	})
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebhookRejectsOversizedBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupWebhookTest(t)
+	oldMax := webhookMaxBody
+	webhookMaxBody = 8
+	t.Cleanup(func() { webhookMaxBody = oldMax })
+	w := postWebhook(newRouter(), `0123456789`, map[string]string{
+		"Content-Type":  "application/json",
+		"X-Gitea-Event": "push",
+	})
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 }
