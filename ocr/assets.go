@@ -1,3 +1,5 @@
+//go:build !noocr
+
 // assets.go 实现 PaddleOCR、DdddOCR 模型与 ONNX Runtime 动态库的检查与自动下载。
 //
 // 核心逻辑：按运行平台确定动态库文件名，本地文件达到最小大小阈值才视为有效；

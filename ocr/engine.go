@@ -1,3 +1,5 @@
+//go:build !noocr
+
 // Package ocr 封装 go-ocr 的 PaddleOCR 与 DdddOCR 文字识别能力与运行时资源管理。
 //
 // assets.go 负责两套引擎模型与 ONNX Runtime 动态库的检查、下载；本文件负责图片校验、
@@ -162,6 +164,9 @@ func getDdddocrEngine() (ddddRecognizer, error) {
 	sharedDdddEngine = engine
 	return engine, nil
 }
+
+// Available 报告当前构建是否包含 OCR 识别引擎。
+func Available() bool { return true }
 
 // Recognize 解码图片并按指定引擎执行识别。
 // ctx 为请求上下文，用于提前感知取消；

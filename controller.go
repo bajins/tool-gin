@@ -571,6 +571,8 @@ func respondOCRError(c *gin.Context, err error) {
 		respondError(c, http.StatusBadRequest, localize(c, "图片内容为空", "The image is empty"))
 	case errors.Is(err, ocr.ErrUnsupportedEngine):
 		respondError(c, http.StatusBadRequest, localize(c, "不支持的识别引擎", "Unsupported recognition engine"))
+	case errors.Is(err, ocr.ErrUnsupportedPlatform):
+		respondError(c, http.StatusNotImplemented, localize(c, "当前构建不包含 OCR 功能", "OCR is not available in this build"))
 	case errors.Is(err, ocr.ErrNotReady):
 		log.Println("OCR 模型未就绪:", err)
 		respondError(c, http.StatusInternalServerError, localize(c, "OCR 模型未就绪，请检查 config/ocr 目录", "OCR models are not ready; please check the config/ocr directory"))

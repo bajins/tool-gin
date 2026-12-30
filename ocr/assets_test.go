@@ -1,3 +1,5 @@
+//go:build !noocr
+
 // assets_test.go 验证 PaddleOCR 资源的平台映射、本地校验、跳过与下载回退逻辑。
 // 所有测试均使用 httptest 离线运行，不访问外部网络；测试通过替换包级 assetSources 注入本地服务。
 package ocr

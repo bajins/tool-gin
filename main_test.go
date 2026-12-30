@@ -884,14 +884,22 @@ func TestOCRUploadInvalidImageWithoutStub(t *testing.T) {
 	r := newRouter()
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, newOCRUploadRequest(t, "bad.png", []byte("not an image"), nil))
-	if w.Code != http.StatusBadRequest {
+
+	// 精简版没有识别器，请求直接返回 501；完整版由识别器校验图片格式后返回 400
+	wantStatus := http.StatusBadRequest
+	wantMessage := "图片格式无效"
+	if !ocr.Available() {
+		wantStatus = http.StatusNotImplemented
+		wantMessage = "当前构建不包含 OCR 功能"
+	}
+	if w.Code != wantStatus {
 		t.Fatalf("status = %d body=%s", w.Code, w.Body.String())
 	}
 	var resp Response
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(resp.Message, "图片格式无效") {
+	if !strings.Contains(resp.Message, wantMessage) {
 		t.Fatalf("message = %q", resp.Message)
 	}
 }
