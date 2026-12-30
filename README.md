@@ -16,7 +16,7 @@
 - **HTML to PDF**：上传 `.html` 文件，支持纸张、方向与边距设置；提供 `gopdfgo`（默认）与 `folio` 两个纯 Go 引擎，内嵌中文字体与 Emoji 字体，远程资源抓取会拦截内网地址
 - **OCR 文字识别**：支持 PaddleOCR 通用文字识别、DdddOCR 验证码识别与文本区域检测
 - **Markdown 编辑器**：实时编辑与预览、拖动分隔条调整宽度、导出 PDF、新标签页阅读
-- **Webhook 自动部署**：`POST /webhook` 接收 GitHub / Gitea / Gogs 的 push webhook，校验 HMAC 签名后按 `config/webhook.json` 顺序执行部署脚本并记录日志
+- **Webhook 自动部署**：`POST /webhook` 接收 GitHub、Gitea、Gogs、Forgejo、GitLab、Gitee、Bitbucket Cloud / Data Center、Azure DevOps、CODING 的 push webhook，自动识别平台、校验事件与签名后按 `config/webhook.json` 串行执行部署脚本并记录日志
 - **其他**：全站中英文切换、系统信息查看
 
 ## 技术栈
@@ -61,14 +61,40 @@ bash go_pack_embed.sh
 - **OCR 资源**：启动时检查 `config/ocr/`，缺失的模型与 ONNX Runtime 动态库自动从 HuggingFace 下载，失败时回退 ModelScope。下载失败不阻止服务启动，OCR 请求会提示模型未就绪。
 - **Chrome / Chromium**：仅浏览器兜底需要，其余功能不依赖 Chrome。
 
-### Webhook 自动部署
+## Webhook 自动部署
 
-`POST /webhook` 接收 GitHub / Gitea / Gogs 的 push 事件，校验事件头与 HMAC 签名后，将部署任务按仓库配置串行执行并记录日志。
+`POST /webhook` 接收 GitHub、Gitea、Gogs、Forgejo、GitLab、Gitee、Bitbucket Cloud / Data Center、Azure DevOps 与 CODING 的 push 事件，自动识别平台并校验事件与签名后，将部署任务按仓库配置串行执行并记录日志。
 
-- 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`。
-- 以仓库全名（如 `owner/repo`）为键配置 `secret`、`commands`（通过 `sh` 依次执行的脚本列表）与可选 `logfile`（默认 `webhook.log`）。
-- 部署任务串行执行，日志写入 `logs/` 目录下的仓库日志文件。
-- 每次请求都会重新读取配置文件，修改后无需重启服务。
+- 配置路径默认 `config/webhook.json`，可通过 `-webhook-config` 覆盖，示例见 `config/webhook.example.json`；每次请求都会重新读取配置，修改后无需重启服务。
+- 按仓库键（见下表）配置：`secret` 必填，`commands` 为通过 `sh` 依次执行的脚本列表，可选 `logfile`（默认 `webhook.log`）。
+- 部署任务串行执行，日志写入工作目录下 `logs/` 目录中的仓库日志文件。
+- 支持 JSON 请求体与表单 `payload` 字段（Gitea/Gogs 默认表单投递）。
+
+### 平台支持
+
+| provider | 事件判定（非 push 返回 400） | 验签 | 仓库键 |
+|---|---|---|---|
+| `github` | `X-GitHub-Event: push` | `X-Hub-Signature-256`（HMAC-SHA256），缺失时回退 `X-Hub-Signature`（HMAC-SHA1） | `repository.full_name` |
+| `gitea` | `X-Gitea-Event: push` | `X-Gitea-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
+| `gogs` | `X-Gogs-Event: push` | `X-Gogs-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
+| `forgejo` | `X-Forgejo-Event: push`，缺失时看 `X-Gitea-Event` | `X-Forgejo-Signature`，缺失时回退 `X-Gitea-Signature`（HMAC-SHA256 hex） | `repository.full_name` |
+| `gitlab` | `X-Gitlab-Event: Push Hook` | `X-Gitlab-Token` 与 `secret` 等值比较 | `project.path_with_namespace` |
+| `gitee` | `X-Gitee-Event: Push Hook`（排除 ping） | `X-Gitee-Token`：密码等值或 HMAC-SHA256 签名（时间戳 ±1 小时） | `repository.full_name`，缺失时回退 `namespace/path` |
+| `bitbucket` | `X-Event-Key: repo:push` | `X-Hub-Signature`（HMAC-SHA256），缺失时 `X-Hub-Signature-256` | `repository.full_name` |
+| `bitbucket-server` | `X-Event-Key: repo:refs_changed` | 同上 | `repository.fullName`（`PROJECT/repo`） |
+| `azuredevops` | 载荷 `eventType: git.push` | `Authorization: Basic`：密码与 `secret` 等值比较，`username` 非空时用户名也需一致 | `project/repo`（`resource.repository.project.name` + `/` + `resource.repository.name`） |
+| `coding` | `X-Coding-Event: push` | `X-Coding-Signature`（HMAC-SHA1） | `repository.full_name`，缺失时回退 `path_with_namespace` |
+
+### 配置说明
+
+- `provider` 可选：省略时自动识别，填写后必须与识别结果一致，否则按仓库未配置返回 404。
+- `secret` 必填非空，各平台含义不同：
+  - HMAC 密钥：GitHub、Gitea、Gogs、Forgejo、Bitbucket Cloud / Data Center、CODING；
+  - GitLab：Secret token，请求头 `X-Gitlab-Token` 明文携带并与 `secret` 等值比较；
+  - Gitee：WebHook 密码或签名密钥，两种模式均支持；
+  - Azure DevOps：Basic Auth 密码。
+- `username` 仅 Azure DevOps 使用：设置后同时校验 Basic Auth 用户名，留空时只校验密码。
+- 平台侧配置注意：Azure DevOps 需在服务钩子中配置 Basic Auth；GitLab 使用 Secret token；Bitbucket 需设置 secret 才会发送签名头；Gitee 可配置密码或签名密钥。
 
 ## 项目结构
 

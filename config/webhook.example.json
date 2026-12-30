@@ -1,6 +1,8 @@
 {
   "repositories": {
     "owner/repo": {
+      "provider": "github",
+      "username": "",
       "secret": "webhook 中设置的 secret",
       "logfile": "repo.log",
       "commands": [
