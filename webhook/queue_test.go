@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,10 +15,7 @@ func waitQueueIdle(t *testing.T, q *Queue) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		q.mu.Lock()
-		idle := !q.running && len(q.pending) == 0
-		q.mu.Unlock()
-		if idle {
+		if q.pending.Load() == 0 {
 			return
 		}
 		time.Sleep(time.Millisecond)
@@ -29,16 +27,23 @@ func fixedNow() time.Time {
 	return time.Date(2026, 12, 30, 12, 0, 0, 0, time.Local)
 }
 
+func mustEnqueue(t *testing.T, q *Queue, script string) {
+	t.Helper()
+	if err := q.Enqueue(Task{Repo: "o/r", Logfile: "q.log", Commands: []string{script}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestQueueExecutesCommandsInOrderAndLogs(t *testing.T) {
 	logDir := t.TempDir()
 	scriptDir := t.TempDir()
 	first := filepath.Join(scriptDir, "first.sh")
 	second := filepath.Join(scriptDir, "second.sh")
 	var calls []string
-	q := NewQueue(logDir, func(path string) (string, error) {
+	q := NewQueue(logDir, func(ctx context.Context, path string) (string, error) {
 		calls = append(calls, path)
 		return "ok", nil
-	}, fixedNow)
+	}, fixedNow, Options{})
 	q.Enqueue(Task{Repo: "o/r", Logfile: "repo.log", Commands: []string{first, second}})
 	waitQueueIdle(t, q)
 	if len(calls) != 2 || calls[0] != first || calls[1] != second {
@@ -65,13 +70,13 @@ func TestQueueContinuesAfterCommandFailure(t *testing.T) {
 	first := filepath.Join(scriptDir, "first.sh")
 	second := filepath.Join(scriptDir, "second.sh")
 	var calls []string
-	q := NewQueue(logDir, func(path string) (string, error) {
+	q := NewQueue(logDir, func(ctx context.Context, path string) (string, error) {
 		calls = append(calls, path)
 		if path == first {
 			return "boom", errors.New("exit 1")
 		}
 		return "ok", nil
-	}, fixedNow)
+	}, fixedNow, Options{})
 	q.Enqueue(Task{Repo: "o/r", Logfile: "repo.log", Commands: []string{first, second}})
 	waitQueueIdle(t, q)
 	if len(calls) != 2 {
@@ -97,7 +102,7 @@ func TestQueueKeepsQueuedTasksFIFO(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	var calls []string
-	q := NewQueue(logDir, func(path string) (string, error) {
+	q := NewQueue(logDir, func(ctx context.Context, path string) (string, error) {
 		mu.Lock()
 		first := len(calls) == 0
 		calls = append(calls, path)
@@ -107,7 +112,7 @@ func TestQueueKeepsQueuedTasksFIFO(t *testing.T) {
 			<-release
 		}
 		return "ok", nil
-	}, fixedNow)
+	}, fixedNow, Options{})
 	a := filepath.Join(scriptDir, "a.sh")
 	b := filepath.Join(scriptDir, "b.sh")
 	c := filepath.Join(scriptDir, "c.sh")
@@ -129,13 +134,13 @@ func TestQueueConcurrentEnqueueDoesNotDropTasks(t *testing.T) {
 	scriptDir := t.TempDir()
 	var mu sync.Mutex
 	count := 0
-	q := NewQueue(logDir, func(string) (string, error) {
+	q := NewQueue(logDir, func(context.Context, string) (string, error) {
 		time.Sleep(time.Millisecond)
 		mu.Lock()
 		count++
 		mu.Unlock()
 		return "ok", nil
-	}, fixedNow)
+	}, fixedNow, Options{})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -152,5 +157,124 @@ func TestQueueConcurrentEnqueueDoesNotDropTasks(t *testing.T) {
 	defer mu.Unlock()
 	if count != 40 {
 		t.Fatalf("executed %d tasks, want 40", count)
+	}
+}
+
+func TestNewQueueUsesDefaultCapacity(t *testing.T) {
+	q := NewQueue(t.TempDir(), func(context.Context, string) (string, error) { return "", nil }, fixedNow, Options{})
+	if got := cap(q.tasks); got != 100 {
+		t.Fatalf("capacity = %d, want 100", got)
+	}
+}
+
+func TestQueueRejectsTaskWhenFull(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	q := NewQueue(t.TempDir(), func(context.Context, string) (string, error) {
+		once.Do(func() { close(started) })
+		<-release
+		return "ok", nil
+	}, fixedNow, Options{Capacity: 1})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = q.Shutdown(ctx)
+	})
+	mustEnqueue(t, q, "a.sh")
+	<-started
+	mustEnqueue(t, q, "b.sh")
+	if err := q.Enqueue(Task{Repo: "o/r", Logfile: "q.log", Commands: []string{"c.sh"}}); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("err = %v, want ErrQueueFull", err)
+	}
+	close(release)
+}
+
+func TestQueueRejectsEnqueueAfterShutdown(t *testing.T) {
+	q := NewQueue(t.TempDir(), func(context.Context, string) (string, error) { return "", nil }, fixedNow, Options{})
+	if err := q.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(Task{}); !errors.Is(err, ErrQueueClosed) {
+		t.Fatalf("err = %v, want ErrQueueClosed", err)
+	}
+}
+
+func TestQueueShutdownIsIdempotent(t *testing.T) {
+	q := NewQueue(t.TempDir(), func(context.Context, string) (string, error) { return "", nil }, fixedNow, Options{})
+	if err := q.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueueShutdownDrainsQueuedTasks(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	q := NewQueue(t.TempDir(), func(_ context.Context, path string) (string, error) {
+		mu.Lock()
+		calls = append(calls, path)
+		mu.Unlock()
+		return "ok", nil
+	}, fixedNow, Options{})
+	mustEnqueue(t, q, "a.sh")
+	mustEnqueue(t, q, "b.sh")
+	if err := q.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %v, want 2 executions", calls)
+	}
+}
+
+func TestQueueShutdownWithExpiredContextCancelsRunningCommand(t *testing.T) {
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	q := NewQueue(t.TempDir(), func(ctx context.Context, _ string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return "", ctx.Err()
+	}, fixedNow, Options{})
+	mustEnqueue(t, q, "slow.sh")
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := q.Shutdown(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("running command was not cancelled")
+	}
+}
+
+func TestQueueShutdownLogsDiscardedTasks(t *testing.T) {
+	logDir := t.TempDir()
+	started := make(chan struct{})
+	q := NewQueue(logDir, func(ctx context.Context, _ string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}, fixedNow, Options{})
+	mustEnqueue(t, q, "slow.sh")
+	<-started
+	mustEnqueue(t, q, "queued.sh")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := q.Shutdown(ctx); err == nil {
+		t.Fatal("expected shutdown deadline error")
+	}
+	data, err := os.ReadFile(filepath.Join(logDir, "q.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "任务未执行：服务关闭") {
+		t.Fatalf("discard log missing: %s", data)
 	}
 }

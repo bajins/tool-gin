@@ -1293,10 +1293,19 @@ func TestGetKeyCharlesMissingUsername(t *testing.T) {
 
 type fakeWebhookEnqueuer struct {
 	tasks []webhook.Task
+	err   error
 }
 
-func (f *fakeWebhookEnqueuer) Enqueue(task webhook.Task) {
+func (f *fakeWebhookEnqueuer) Enqueue(task webhook.Task) error {
+	if f.err != nil {
+		return f.err
+	}
 	f.tasks = append(f.tasks, task)
+	return nil
+}
+
+func (f *fakeWebhookEnqueuer) Shutdown(context.Context) error {
+	return nil
 }
 
 func setupWebhookTest(t *testing.T) *fakeWebhookEnqueuer {
@@ -1406,6 +1415,36 @@ func TestWebhookAcceptsForgejo(t *testing.T) {
 	})
 	if w.Code != http.StatusOK || len(fake.tasks) != 1 {
 		t.Fatalf("status = %d, tasks = %d", w.Code, len(fake.tasks))
+	}
+}
+
+func TestWebhookReturnsTooManyRequestsWhenQueueFull(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	fake.err = webhook.ErrQueueFull
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebhookReturnsServiceUnavailableWhenQueueClosed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	fake.err = webhook.ErrQueueClosed
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	w := postWebhook(newRouter(), body, map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	})
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 }
 

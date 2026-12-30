@@ -585,13 +585,14 @@ func respondOCRError(c *gin.Context, err error) {
 // webhookMaxBody 限制 webhook 请求体大小，超出时返回 413。
 var webhookMaxBody int64 = 10 << 20
 
-// webhookEnqueuer 抽象部署任务入队行为，测试中可替换为假实现。
+// webhookEnqueuer 抽象部署任务入队与关闭行为，测试中可替换为假实现。
 type webhookEnqueuer interface {
-	Enqueue(task webhook.Task)
+	Enqueue(task webhook.Task) error
+	Shutdown(ctx context.Context) error
 }
 
 // webhookTasks 是部署任务队列，任务日志写入工作目录下的 logs 目录。
-var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil)
+var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil, webhook.Options{})
 
 // Webhook 处理受支持平台的 push webhook 并投递部署任务。
 // c 为当前请求上下文，按以下顺序校验并响应：
@@ -647,6 +648,13 @@ func Webhook(c *gin.Context) {
 		respondError(c, http.StatusUnauthorized, localize(c, "签名校验失败", "Signature verification failed"))
 		return
 	}
-	webhookTasks.Enqueue(webhook.Task{Repo: event.Repo, Logfile: repoConf.Logfile, Commands: repoConf.Commands})
+	if err := webhookTasks.Enqueue(webhook.Task{Repo: event.Repo, Logfile: repoConf.Logfile, Commands: repoConf.Commands}); err != nil {
+		if errors.Is(err, webhook.ErrQueueFull) {
+			respondError(c, http.StatusTooManyRequests, localize(c, "部署队列已满，请稍后重试", "Deploy queue is full; please retry later"))
+		} else {
+			respondError(c, http.StatusServiceUnavailable, localize(c, "服务正在关闭，暂不接收部署任务", "Service is shutting down; deployment tasks are not accepted"))
+		}
+		return
+	}
 	respondOK(c, localize(c, "已接收部署任务", "Deployment task queued"), nil)
 }
