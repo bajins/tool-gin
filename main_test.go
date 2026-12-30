@@ -1325,9 +1325,13 @@ func setupWebhookTestWithConfig(t *testing.T, content string) *fakeWebhookEnqueu
 	oldTasks := webhookTasks
 	fake := &fakeWebhookEnqueuer{}
 	webhookTasks = fake
+	// 重置包级配置快照，隔离各测试之间的已加载状态
+	oldConfigs := webhookConfigs
+	webhookConfigs = webhook.NewStore()
 	t.Cleanup(func() {
 		*webhookConfigPath = oldPath
 		webhookTasks = oldTasks
+		webhookConfigs = oldConfigs
 	})
 	return fake
 }
@@ -1445,6 +1449,49 @@ func TestWebhookReturnsServiceUnavailableWhenQueueClosed(t *testing.T) {
 	})
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebhookKeepsLastGoodConfigWhenReloadFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	r := newRouter()
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	headers := map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	}
+	if w := postWebhook(r, body, headers); w.Code != http.StatusOK {
+		t.Fatalf("first status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if err := os.WriteFile(*webhookConfigPath, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := postWebhook(r, body, headers); w.Code != http.StatusOK {
+		t.Fatalf("second status = %d, body = %s", w.Code, w.Body.String())
+	}
+	if len(fake.tasks) != 2 {
+		t.Fatalf("tasks = %d, want 2 (snapshot must survive broken config)", len(fake.tasks))
+	}
+}
+
+func TestWebhookQueuesDuplicatePushTwice(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fake := setupWebhookTest(t)
+	body := `{"repository":{"full_name":"owner/repo"}}`
+	headers := map[string]string{
+		"Content-Type":      "application/json",
+		"X-Gitea-Event":     "push",
+		"X-Gitea-Signature": webhookSHA256Hex("s3cret", body),
+	}
+	for i := 0; i < 2; i++ {
+		if w := postWebhook(newRouter(), body, headers); w.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+		}
+	}
+	if len(fake.tasks) != 2 {
+		t.Fatalf("tasks = %d, want 2 (duplicate delivery is not deduplicated)", len(fake.tasks))
 	}
 }
 

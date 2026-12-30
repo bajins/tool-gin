@@ -594,11 +594,15 @@ type webhookEnqueuer interface {
 // webhookTasks 是部署任务队列，任务日志写入工作目录下的 logs 目录。
 var webhookTasks webhookEnqueuer = webhook.NewQueue("logs", nil, nil, webhook.Options{})
 
+// webhookConfigs 保存当前生效的 webhook 配置快照，请求处理时按需重载，
+// 重载失败沿用上一份快照继续服务。
+var webhookConfigs = webhook.NewStore()
+
 // Webhook 处理受支持平台的 push webhook 并投递部署任务。
 // c 为当前请求上下文，按以下顺序校验并响应：
 // 请求体读取失败返回 400，超过 webhookMaxBody 返回 413；
 // 载荷解析失败、事件不是 push、平台无法识别均返回 400；
-// 配置文件加载失败记录日志并返回 500；
+// 配置重载失败时沿用上一份快照，从未成功加载过配置时记录日志并返回 500；
 // 推送仓库未配置或平台与仓库配置不匹配返回 404；签名校验失败返回 401；
 // 全部通过后将任务入队并返回成功。
 func Webhook(c *gin.Context) {
@@ -627,9 +631,12 @@ func Webhook(c *gin.Context) {
 		}
 		return
 	}
-	cfg, err := webhook.LoadConfig(*webhookConfigPath)
-	if err != nil {
-		log.Println("加载 webhook 配置失败:", err)
+	if err := webhookConfigs.Reload(*webhookConfigPath); err != nil {
+		log.Println("重载 webhook 配置失败，沿用上一份快照:", err)
+	}
+	cfg, ok := webhookConfigs.Get()
+	if !ok {
+		log.Println("加载 webhook 配置失败:", *webhookConfigPath)
 		respondError(c, http.StatusInternalServerError, localize(c, "加载 webhook 配置失败", "Failed to load webhook configuration"))
 		return
 	}
